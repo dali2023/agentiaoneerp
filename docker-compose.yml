@@ -24,16 +24,44 @@ services:
       DEMO_PASSWORD: ${DEMO_PASSWORD:-}
     depends_on: { postgres: { condition: service_healthy } }
 
+  redis:
+    image: redis:7-alpine
+    command: redis-server --appendonly yes --maxmemory-policy noeviction
+    volumes: [redisdata:/data]
+    ports: ["127.0.0.1:6379:6379"]
+    healthcheck: { test: ["CMD", "redis-cli", "ping"], interval: 5s, retries: 12 }
+
   api:
     image: oneai-api
     environment:
+      <<: &ai
+        REDIS_URL: redis://redis:6379
+        LLM_BASE_URL: ${LLM_BASE_URL:-}
+        LLM_API_KEY: ${LLM_API_KEY:-}
+        LLM_MODEL: ${LLM_MODEL:-}
+        LLM_MODEL_FAST: ${LLM_MODEL_FAST:-}
+        LLM_PRICE_INPUT: ${LLM_PRICE_INPUT:-}
+        LLM_PRICE_OUTPUT: ${LLM_PRICE_OUTPUT:-}
+        BRAVE_SEARCH_API_KEY: ${BRAVE_SEARCH_API_KEY:-}
+        CRAWLER_USER_AGENT: ${CRAWLER_USER_AGENT:-}
       DATABASE_URL: postgres://oneai_app:${APP_DB_PASSWORD:?}@postgres:5432/oneai
       JWT_SECRET: ${JWT_SECRET:?}
       COOKIE_SECURE: ${COOKIE_SECURE:-true}
       TRUST_PROXY: 1
       LOGIN_RATE_LIMIT: ${LOGIN_RATE_LIMIT:-10}
-    depends_on: { migrate: { condition: service_completed_successfully } }
+    depends_on: { migrate: { condition: service_completed_successfully }, redis: { condition: service_healthy } }
     healthcheck: { test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/v1/health"], interval: 10s, retries: 6 }
+    restart: unless-stopped
+
+  worker:
+    image: oneai-api
+    command: node dist/worker.js
+    environment:
+      <<: *ai
+      DATABASE_URL: postgres://oneai_app:${APP_DB_PASSWORD:?}@postgres:5432/oneai
+      JWT_SECRET: ${JWT_SECRET:?}
+    depends_on: { migrate: { condition: service_completed_successfully }, redis: { condition: service_healthy } }
+    stop_grace_period: 30s
     restart: unless-stopped
 
   web:
@@ -43,4 +71,4 @@ services:
     depends_on: { api: { condition: service_healthy } }
     restart: unless-stopped
 
-volumes: { pgdata: {} }
+volumes: { pgdata: {}, redisdata: {} }

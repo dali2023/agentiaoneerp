@@ -59,7 +59,8 @@ export const qs = (o: Record<string, unknown>) => {
   return p.size ? `?${p}` : '';
 };
 export interface Page<T = any> { items: T[]; total: number; page: number; pageSize: number }
-export const useGet = <T = any>(path: string, enabled = true) => useQuery<T>({ queryKey: [path], queryFn: () => api('GET', path), enabled, placeholderData: (p) => p });
+export const useGet = <T = any>(path: string, enabled = true, poll?: (d: T | undefined) => boolean) =>
+  useQuery<T>({ queryKey: [path], queryFn: () => api('GET', path), enabled, placeholderData: (p) => p, refetchInterval: poll && ((q) => (poll(q.state.data as T | undefined) ? 2000 : false)) });
 
 interface Named { nameFr: string; nameAr: string; nameEn: string }
 export interface Reference {

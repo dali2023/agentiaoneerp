@@ -11,8 +11,10 @@ import helmet from 'helmet';
 import { AccessGuard } from './common/access.guard.js';
 import { config } from './common/config.js';
 import { type AppRequest, ErrorFilter, Public } from './common/http.js';
+import { MissionQueue } from './ai/queue.js';
 import { Db } from './database/db.js';
 import { ReferenceController, UsersController } from './modules/admin.controller.js';
+import { AiController, DataSourcesController } from './modules/ai.controller.js';
 import { AuthController, PlatformController } from './modules/auth.controller.js';
 import { CompaniesController, ContactsController } from './modules/companies.controller.js';
 import { ActivitiesController, OpportunitiesController, ProspectsController, ReportsController, TasksController } from './modules/crm.controller.js';
@@ -27,8 +29,8 @@ class HealthController {
 @Module({
   imports: [ThrottlerModule.forRoot([{ ttl: 60_000, limit: 600 }])],
   controllers: [HealthController, AuthController, PlatformController, UsersController, ReferenceController, CompaniesController, ContactsController,
-    ProspectsController, ActivitiesController, OpportunitiesController, TasksController, ReportsController],
-  providers: [Db, { provide: APP_GUARD, useClass: ThrottlerGuard }, { provide: APP_GUARD, useClass: AccessGuard }, { provide: APP_FILTER, useClass: ErrorFilter }],
+    ProspectsController, ActivitiesController, OpportunitiesController, TasksController, ReportsController, DataSourcesController, AiController],
+  providers: [Db, MissionQueue, { provide: APP_GUARD, useClass: ThrottlerGuard }, { provide: APP_GUARD, useClass: AccessGuard }, { provide: APP_FILTER, useClass: ErrorFilter }],
 })
 class AppModule {}
 

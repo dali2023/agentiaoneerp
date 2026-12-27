@@ -91,7 +91,7 @@ describe('authentification', () => {
     expect((await call('GET', '/companies', { token: platform })).status).toBe(401);
     expect((await call('GET', '/platform/tenants', { token: A })).status).toBe(401);
     expect((await call('GET', '/companies')).status).toBe(401);
-    expect((await call('GET', '/platform/tenants', { token: platform })).body).toHaveLength(2);
+    expect((await call('GET', '/platform/tenants', { token: platform })).body.map((t: any) => t.slug)).toEqual(expect.arrayContaining(['alpha', 'beta']));
   });
 
   test('rotation du jeton, puis coupure de la session si un ancien jeton est rejoué', async () => {

@@ -33,7 +33,36 @@ export const findDuplicates = (tx: Tx, c: { name: string; website?: string | nul
        OR (similarity(normalized_name, $1) >= 0.55 AND (country_code = $3 OR country_code IS NULL OR $3::text IS NULL))
    ) d ORDER BY match, similarity DESC LIMIT 5`, [normalizeName(c.name), domainOf(c.website), c.countryCode ?? null]);
 
-const verifiedAt = (status?: string) => (status === undefined ? undefined : status === 'confirmed' ? new Date() : null);
+export const verifiedAt = (status?: string) => (status === undefined ? undefined : status === 'confirmed' ? new Date() : null);
+
+export type NewCompany = Partial<Omit<z.infer<typeof companyFields>, 'name'>> & { name: string };
+type Method = 'manual' | 'agent';
+
+/** Refuse un doublon possible tant qu'une personne ne l'a pas confirmé. */
+export async function insertCompany(tx: Tx, auth: Auth, b: NewCompany, confirmDuplicate: boolean, method: Method = 'manual') {
+  const duplicates = await findDuplicates(tx, b);
+  if (duplicates.length && !confirmDuplicate) {
+    throw new ConflictException({ code: 'possible_duplicate', message: 'Doublon possible : vérifiez avant de confirmer la création', details: { duplicates } });
+  }
+  const status = b.verificationStatus ?? 'unverified';
+  const c = await tx.one(
+    `INSERT INTO companies (tenant_id, name, normalized_name, country_code, sector_key, city, website, domain, company_type, description, source_url, verification_status, verified_at, source_method)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING *`,
+    [auth.tenantId, b.name, normalizeName(b.name), b.countryCode, b.sectorKey, b.city, b.website, domainOf(b.website), b.companyType, b.description, b.sourceUrl, status, verifiedAt(status), method]);
+  await audit(tx, auth, 'company.create', 'company', c.id, { name: b.name, method, duplicatesIgnored: duplicates.map((d) => d.id) });
+  return c;
+}
+
+export async function insertContact(tx: Tx, auth: Auth, b: z.infer<typeof contactFields>, method: Method = 'manual') {
+  const status = b.verificationStatus ?? 'unverified';
+  const c = await tx.one(
+    `INSERT INTO contacts (tenant_id, company_id, full_name, job_title, email, phone, source_url, verification_status, verified_at, source_method)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
+    [auth.tenantId, b.companyId, b.fullName, b.jobTitle, b.email, b.phone, b.sourceUrl, status, verifiedAt(status), method]);
+  // Pas de coordonnées personnelles dans le journal, qui n'est pas effaçable.
+  await audit(tx, auth, 'contact.create', 'contact', c.id, { companyId: b.companyId, method });
+  return c;
+}
 
 @ApiTags('Entreprises') @ApiBearerAuth() @Controller('companies')
 export class CompaniesController {
@@ -60,19 +89,8 @@ export class CompaniesController {
 
   @Post() @Require('companies:write') @DocBody(companyCreate)
   create(@CurrentAuth() auth: Auth, @ZBody(companyCreate) b: z.infer<typeof companyCreate>) {
-    return this.db.tenant(auth.tenantId, async (tx) => {
-      const duplicates = await findDuplicates(tx, b);
-      if (duplicates.length && !b.confirmDuplicate) {
-        throw new ConflictException({ code: 'possible_duplicate', message: 'Doublon possible : vérifiez avant de confirmer la création', details: { duplicates } });
-      }
-      const status = b.verificationStatus ?? 'unverified';
-      const c = await tx.one(
-        `INSERT INTO companies (tenant_id, name, normalized_name, country_code, sector_key, city, website, domain, company_type, description, source_url, verification_status, verified_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *`,
-        [auth.tenantId, b.name, normalizeName(b.name), b.countryCode, b.sectorKey, b.city, b.website, domainOf(b.website), b.companyType, b.description, b.sourceUrl, status, verifiedAt(status)]);
-      await audit(tx, auth, 'company.create', 'company', c.id, { name: b.name, duplicatesIgnored: duplicates.map((d) => d.id) });
-      return c;
-    });
+    const { confirmDuplicate, ...company } = b;
+    return this.db.tenant(auth.tenantId, (tx) => insertCompany(tx, auth, company, confirmDuplicate));
   }
 
   @Patch(':id') @Require('companies:write') @DocBody(companyPatch)
@@ -104,16 +122,7 @@ export class ContactsController {
 
   @Post() @Require('companies:write') @DocBody(contactFields)
   create(@CurrentAuth() auth: Auth, @ZBody(contactFields) b: z.infer<typeof contactFields>) {
-    return this.db.tenant(auth.tenantId, async (tx) => {
-      const status = b.verificationStatus ?? 'unverified';
-      const c = await tx.one(
-        `INSERT INTO contacts (tenant_id, company_id, full_name, job_title, email, phone, source_url, verification_status, verified_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
-        [auth.tenantId, b.companyId, b.fullName, b.jobTitle, b.email, b.phone, b.sourceUrl, status, verifiedAt(status)]);
-      // Pas de coordonnées personnelles dans le journal, qui n'est pas effaçable.
-      await audit(tx, auth, 'contact.create', 'contact', c.id, { companyId: b.companyId });
-      return c;
-    });
+    return this.db.tenant(auth.tenantId, (tx) => insertContact(tx, auth, b));
   }
 
   @Patch(':id') @Require('companies:write') @DocBody(contactPatch)

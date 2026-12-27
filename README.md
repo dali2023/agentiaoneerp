@@ -9,11 +9,29 @@ Référence fonctionnelle : [`docs/cahier-des-charges-v1.md`](docs/cahier-des-ch
 | --- | --- | --- |
 | 1 | Multi-tenant, authentification, rôles, audit | Livré, sauf MFA et réinitialisation du mot de passe par email |
 | 2 | Entreprises, contacts, prospects, pipeline, tâches, tableau de bord | Livré, sauf pièces jointes et import/export |
-| 3 | Recherche, sources, déduplication | Partiel : doublons signalés à la saisie, pas de recherche ni de fusion |
-| 4 | Scoring et qualification | Livré en saisie humaine, pondérations réglables |
-| 5 à 9 | Agents IA, veille et appels d'offres, validation et envoi, ONE ERP, rapports avancés | À faire |
+| 3 | Recherche, sources, déduplication | Livré, sauf fusion de doublons et lecture des PDF |
+| 4 | Scoring et qualification | Livré, saisie humaine ou proposition de l'agent |
+| 5 | Orchestrateur et agents | Livré pour la recherche, l'enrichissement et le scoring ; assistant conversationnel à faire |
+| 6 à 9 | Veille et appels d'offres, validation et envoi d'emails, ONE ERP, rapports avancés | À faire |
 
-Aucun appel à un modèle d'IA et aucun envoi externe n'existent dans cette version. Les marchés (`/markets`) sont disponibles par API, sans écran.
+Aucun envoi externe n'existe dans cette version. Les marchés (`/markets`) sont disponibles par API, sans écran.
+
+## Agents IA
+
+Le CRM fonctionne sans eux. Pour les activer, renseigner `LLM_MODEL` et `LLM_API_KEY` dans `.env` (OpenAI), ou `LLM_BASE_URL`
+pour un serveur compatible comme Qwen sous vLLM. Le modèle doit accepter les sorties JSON structurées (`json_schema`).
+Puis, dans l'application : ajouter des sources, décrire votre offre dans « Sources et réglages IA », lancer une mission.
+
+Déroulement (graphe LangGraph, `apps/api/src/ai/mission.ts`, exécuté par le worker BullMQ) :
+planification → lecture et extraction → comparaison avec le CRM → enrichissement → scoring → propositions à décider.
+
+- **Rien n'est inventé dans la fiche** : nom, contact, email, téléphone, site et ville doivent figurer mot pour mot dans la page
+  (`grounding.ts`), sinon ils sont écartés. Pays, secteur, type, description et note restent une interprétation du modèle, à vérifier.
+- **Lecture du web** : pages HTML publiques, une par seconde et par site, `robots.txt` respecté, adresses internes bloquées.
+  Avec `OUTBOUND_PROXY_URL`, c'est au proxy de refuser les adresses internes. Les conditions d'utilisation de chaque source restent à vérifier par vos soins.
+- **Injection de consignes** : les pages sont transmises comme données délimitées et les agents n'ont aucun outil ; ils ne peuvent que proposer.
+- **Coûts** : quota mensuel de jetons par organisation, 3 missions simultanées, chaque appel tracé dans `ai_runs`.
+- **Données envoyées au fournisseur du modèle** : texte des pages lues, objectif et description de votre offre. Aucune donnée du CRM.
 
 ## Démarrer avec Docker
 
@@ -40,9 +58,9 @@ Node 22.12+ et PostgreSQL 16.
 
 ```bash
 npm ci
-docker compose up -d postgres
+docker compose up -d postgres redis
 npm run db:migrate && npm run db:seed
-npm run dev:api           # http://localhost:3000/api/docs (OpenAPI)
+npm run dev:api           # API et worker ; http://localhost:3000/api/docs (OpenAPI)
 npm run dev:web           # http://localhost:5173
 ```
 
@@ -50,6 +68,8 @@ Les tests créent puis suppriment une base. Utiliser un serveur PostgreSQL **sé
 
 ```bash
 docker run -d --rm --name oneai-test -e POSTGRES_PASSWORD=postgres -p 5433:5432 postgres:16
+docker run -d --rm --name oneai-test-redis -p 6380:6379 redis:7
+TEST_REDIS_URL=redis://localhost:6380 \
 TEST_ADMIN_DATABASE_URL=postgres://postgres:postgres@localhost:5433/postgres npm test
 ```
 

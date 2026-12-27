@@ -8,6 +8,7 @@ import './index.css';
 import { AuditPage, ScoringPage, UsersPage } from './pages/admin';
 import { CompaniesPage, CompanyPage } from './pages/companies';
 import { DashboardPage, PipelinePage, TasksPage } from './pages/crm';
+import { MissionPage, MissionsPage, SourcesPage } from './pages/research';
 import { ProspectPage, ProspectsPage } from './pages/prospects';
 import { Form, Input, useAction } from './ui';
 
@@ -44,7 +45,8 @@ function Login() {
 
 const NAV: [string, Key, string][] = [
   ['/', 'dashboard', 'reports:read'], ['/prospects', 'prospects', 'crm:read'], ['/pipeline', 'pipeline', 'crm:read'], ['/tasks', 'tasks', 'crm:read'],
-  ['/companies', 'companies', 'companies:read'], ['/scoring', 'settings', 'scoring:manage'], ['/users', 'users', 'users:manage'], ['/audit', 'audit', 'audit:read'],
+  ['/research', 'research', 'ai:run'], ['/companies', 'companies', 'companies:read'],
+  ['/sources', 'sources', 'ai:manage'], ['/scoring', 'settings', 'scoring:manage'], ['/users', 'users', 'users:manage'], ['/audit', 'audit', 'audit:read'],
 ];
 
 function Shell() {
@@ -73,6 +75,7 @@ function Shell() {
           <Route path="/" element={<DashboardPage />} /><Route path="/prospects" element={<ProspectsPage />} /><Route path="/prospects/:id" element={<ProspectPage />} />
           <Route path="/pipeline" element={<PipelinePage />} /><Route path="/tasks" element={<TasksPage />} />
           <Route path="/companies" element={<CompaniesPage />} /><Route path="/companies/:id" element={<CompanyPage />} />
+          <Route path="/research" element={<MissionsPage />} /><Route path="/research/:id" element={<MissionPage />} /><Route path="/sources" element={<SourcesPage />} />
           <Route path="/scoring" element={<ScoringPage />} /><Route path="/users" element={<UsersPage />} /><Route path="/audit" element={<AuditPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

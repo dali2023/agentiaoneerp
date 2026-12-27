@@ -55,6 +55,26 @@ const taskCreate = z.strictObject({ title: z.string().trim().min(2).max(255), pr
 const taskPatch = taskCreate.omit({ prospectId: true }).partial().extend({ status: z.enum(['open', 'done']).optional() });
 const taskQuery = pageQuery.extend({ status: z.enum(['open', 'done']).optional(), prospectId: z.uuid().optional() });
 
+/** Enregistre les évaluations fournies, recalcule avec les pondérations en vigueur et historise. */
+export async function saveScore(tx: Tx, auth: Auth, id: string, assessments: z.infer<typeof scoreBody>['assessments']) {
+  for (const a of assessments) {
+    if (a.value === null) await tx.many('DELETE FROM prospect_assessments WHERE prospect_id = $1 AND criterion = $2', [id, a.criterion]);
+    else await tx.many(
+      `INSERT INTO prospect_assessments (tenant_id, prospect_id, criterion, value, status, evidence, source_url, updated_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+       ON CONFLICT (prospect_id, criterion) DO UPDATE SET value = excluded.value, status = excluded.status, evidence = excluded.evidence,
+         source_url = excluded.source_url, updated_by = excluded.updated_by, updated_at = now()`,
+      [auth.tenantId, id, a.criterion, a.value, a.status, a.evidence, a.sourceUrl, auth.userId]);
+  }
+  const { weights } = await tx.one('SELECT weights FROM scoring_configs');
+  const r = computeScore(weights, await tx.many('SELECT * FROM prospect_assessments WHERE prospect_id = $1', [id]));
+  await tx.many('UPDATE prospects SET score = $2, grade = $3, score_confidence = $4, updated_at = now() WHERE id = $1', [id, r.score, r.grade, r.confidence]);
+  await tx.many(
+    'INSERT INTO prospect_scores (tenant_id, prospect_id, score, grade, confidence, breakdown, missing, computed_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
+    [auth.tenantId, id, r.score, r.grade, r.confidence, JSON.stringify(r.breakdown), r.missing, auth.userId]);
+  await audit(tx, auth, 'prospect.score', 'prospect', id, { score: r.score, grade: r.grade });
+  return r;
+}
+
 @ApiTags('Prospects') @ApiBearerAuth() @Controller('prospects')
 export class ProspectsController {
   constructor(private readonly db: Db) {}
@@ -115,27 +135,11 @@ export class ProspectsController {
     });
   }
 
-  /** Enregistre les évaluations fournies puis recalcule et historise le score. */
   @Post(':id/score') @HttpCode(200) @Require('crm:write') @DocBody(scoreBody)
   score(@CurrentAuth() auth: Auth, @Id() id: string, @ZBody(scoreBody) b: z.infer<typeof scoreBody>) {
     return this.db.tenant(auth.tenantId, async (tx) => {
       await visible(tx, auth, 'prospects', id, true);
-      for (const a of b.assessments) {
-        if (a.value === null) await tx.many('DELETE FROM prospect_assessments WHERE prospect_id = $1 AND criterion = $2', [id, a.criterion]);
-        else await tx.many(
-          `INSERT INTO prospect_assessments (tenant_id, prospect_id, criterion, value, status, evidence, source_url, updated_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-           ON CONFLICT (prospect_id, criterion) DO UPDATE SET value = excluded.value, status = excluded.status, evidence = excluded.evidence,
-             source_url = excluded.source_url, updated_by = excluded.updated_by, updated_at = now()`,
-          [auth.tenantId, id, a.criterion, a.value, a.status, a.evidence, a.sourceUrl, auth.userId]);
-      }
-      const { weights } = await tx.one('SELECT weights FROM scoring_configs');
-      const r = computeScore(weights, await tx.many('SELECT * FROM prospect_assessments WHERE prospect_id = $1', [id]));
-      await tx.many('UPDATE prospects SET score = $2, grade = $3, score_confidence = $4, updated_at = now() WHERE id = $1', [id, r.score, r.grade, r.confidence]);
-      await tx.many(
-        'INSERT INTO prospect_scores (tenant_id, prospect_id, score, grade, confidence, breakdown, missing, computed_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
-        [auth.tenantId, id, r.score, r.grade, r.confidence, JSON.stringify(r.breakdown), r.missing, auth.userId]);
-      await audit(tx, auth, 'prospect.score', 'prospect', id, { score: r.score, grade: r.grade });
-      return r;
+      return saveScore(tx, auth, id, b.assessments);
     });
   }
 }

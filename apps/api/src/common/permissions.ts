@@ -4,19 +4,21 @@ export const PERMISSIONS = [
   'crm:read',      // ses propres prospects, opportunités et tâches
   'crm:read_all',  // ceux de toute l'organisation
   'crm:write', 'crm:assign', 'reports:read',
+  'ai:run',        // lancer une mission et décider de ses propositions
+  'ai:manage',     // sources autorisées, profil et quota
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
 const READ: Permission[] = ['companies:read', 'crm:read', 'crm:read_all', 'reports:read'];
-const SELL: Permission[] = ['users:read', 'companies:read', 'companies:write', 'crm:read', 'crm:write', 'reports:read'];
+const SELL: Permission[] = ['users:read', 'companies:read', 'companies:write', 'crm:read', 'crm:write', 'reports:read', 'ai:run'];
 
 /** Rôles copiés dans chaque nouvelle organisation. Le Super Admin SaaS vit hors tenant. */
 export const DEFAULT_ROLES = {
   tenant_admin: [...PERMISSIONS],
-  sales_director: [...SELL, 'crm:read_all', 'crm:assign', 'scoring:manage', 'markets:manage', 'audit:read'],
-  sales_manager: [...SELL, 'crm:read_all', 'crm:assign', 'markets:manage'],
+  sales_director: [...SELL, 'crm:read_all', 'crm:assign', 'scoring:manage', 'markets:manage', 'audit:read', 'ai:manage'],
+  sales_manager: [...SELL, 'crm:read_all', 'crm:assign', 'markets:manage', 'ai:manage'],
   sales_rep: SELL,
-  intelligence_analyst: [...SELL, 'crm:read_all', 'markets:manage'],
+  intelligence_analyst: [...SELL, 'crm:read_all', 'markets:manage', 'ai:manage'],
   approver: READ,
   viewer: READ,
 } satisfies Record<string, Permission[]>;
