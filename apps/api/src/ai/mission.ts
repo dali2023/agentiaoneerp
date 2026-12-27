@@ -8,6 +8,7 @@ import { assess, type Brief, enrichFromSite, extractOrganizations, type Found, p
 import { LlmError, MissionError, PageError } from './errors.js';
 import { type Page, PageFetcher, siteOf } from './fetcher.js';
 import { Llm } from './llm.js';
+import { resolveLlm } from './providers.js';
 import { allowedResult, braveSearch, type SearchFn } from './search.js';
 
 export interface MissionInput { countries: string[]; sectors: string[]; keywords: string[]; sourceIds: string[]; maxResults: number; useWebSearch: boolean; enrich: boolean }
@@ -15,7 +16,7 @@ export interface MissionDeps { db: Db; fetcher?: PageFetcher; search?: SearchFn;
 
 interface Candidate extends Found { normalizedName: string; duplicateOf: string | null; duplicateMatch: string | null; evidence: { url: string; text: string }[]; assessments: Assessment[] | null }
 interface Target { url: string; site: string; depth: number; sourceId: string | null }
-type Stop = 'quota_exceeded' | 'llm_auth' | 'llm_unavailable' | 'llm_rejected' | 'llm_invalid_output' | 'cancelled';
+type Stop = LlmError['code'] | 'cancelled';
 
 const State = Annotation.Root({
   frontier: Annotation<Target[]>, seen: Annotation<string[]>, pagesRead: Annotation<number>, attempts: Annotation<number>,
@@ -42,16 +43,18 @@ export async function runMission(deps: MissionDeps, tenantId: string, taskId: st
   const fetcher = deps.fetcher ?? new PageFetcher();
   try {
     const ctx = await db.tenant(tenantId, async (tx) => ({
+      llm: (await resolveLlm(tx))!,
       settings: await tx.one('SELECT * FROM ai_settings'),
       weights: (await tx.one('SELECT weights FROM scoring_configs')).weights,
       countries: (await tx.many('SELECT code FROM countries')).map((c) => c.code as string),
       sectors: (await tx.many('SELECT key FROM sectors')).map((s) => s.key as string),
       sources: await tx.many('SELECT * FROM data_sources WHERE is_active AND id = ANY($1::uuid[]) ORDER BY name', [input.sourceIds]),
     }));
+    if (!ctx.llm) throw new MissionError('ai_not_configured');
     const event = (agent: string, type: string, data: object = {}) => db.tenant(tenantId, (tx) =>
       tx.many('INSERT INTO ai_task_events (tenant_id, task_id, agent, type, data) VALUES ($1,$2,$3,$4,$5)', [tenantId, taskId, agent, type, JSON.stringify(data)]));
     const cancelled = async () => (await db.tenant(tenantId, (tx) => tx.one('SELECT status FROM ai_tasks WHERE id = $1', [taskId])))?.status === 'cancelled';
-    const llm = new Llm({
+    const llm = new Llm(ctx.llm, {
       beforeCall: async () => {
         const used = (await db.tenant(tenantId, (tx) => tx.one(
           "SELECT coalesce(sum(input_tokens + output_tokens), 0)::float8 AS n FROM ai_runs WHERE created_at >= date_trunc('month', now())")))!.n;

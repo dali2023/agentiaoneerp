@@ -3,8 +3,8 @@ import { startWorker } from './ai/queue.js';
 import { config } from './common/config.js';
 import { Db } from './database/db.js';
 
-if (!config().aiConfigured) {
-  console.log(JSON.stringify({ level: 'info', msg: 'Agents IA non configurés (REDIS_URL, LLM_MODEL, LLM_API_KEY) : worker en veille' }));
+if (!config().redisUrl) {
+  console.log(JSON.stringify({ level: 'info', msg: 'REDIS_URL absente : worker en veille' }));
   setInterval(() => {}, 1 << 30);
 } else {
   const db = new Db();

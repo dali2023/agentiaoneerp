@@ -233,7 +233,7 @@ describe('REC-017 : audit et conventions API', () => {
     const doc = await (await fetch(`${base}/api/openapi.json`)).json();
     const open: string[] = [];
     for (const [path, ops] of Object.entries<any>(doc.paths)) for (const m of Object.keys(ops)) {
-      const res = await fetch(base + path.replace('{id}', tenantA), { method: m.toUpperCase() });
+      const res = await fetch(base + path.replace('{id}', tenantA).replace('{provider}', 'openai'), { method: m.toUpperCase() });
       if (res.status !== 401) open.push(`${m} ${path}`);
     }
     expect(open.sort()).toEqual(['get /api/v1/health', 'post /api/v1/auth/login', 'post /api/v1/auth/logout', 'post /api/v1/platform/login']);

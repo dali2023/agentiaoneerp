@@ -5,6 +5,7 @@ export const PERMISSIONS = [
   'crm:read_all',  // ceux de toute l'organisation
   'crm:write', 'crm:assign', 'reports:read',
   'ai:run',        // lancer une mission et décider de ses propositions
+  'ai:credentials', // fournisseur d'IA et clé
   'ai:manage',     // sources autorisées, profil et quota
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];

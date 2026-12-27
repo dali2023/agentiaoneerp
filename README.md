@@ -18,9 +18,16 @@ Aucun envoi externe n'existe dans cette version. Les marchés (`/markets`) sont 
 
 ## Agents IA
 
-Le CRM fonctionne sans eux. Pour les activer, renseigner `LLM_MODEL` et `LLM_API_KEY` dans `.env` (OpenAI), ou `LLM_BASE_URL`
-pour un serveur compatible comme Qwen sous vLLM. Le modèle doit accepter les sorties JSON structurées (`json_schema`).
-Puis, dans l'application : ajouter des sources, décrire votre offre dans « Sources et réglages IA », lancer une mission.
+Le CRM fonctionne sans eux. Pour les activer :
+
+1. Définir `SECRETS_KEY` dans `.env` (`openssl rand -base64 32`). Elle chiffre les clés saisies dans l'application ; la sauvegarder à part.
+2. Se connecter comme administrateur de l'organisation, ouvrir « Sources et réglages IA », choisir **OpenAI**, **Qwen** ou **Gemini**,
+   saisir la clé et le nom du modèle. La connexion est testée à l'enregistrement.
+3. Ajouter des sources, décrire votre offre, puis lancer une mission.
+
+Chaque organisation a sa propre clé et peut en garder une par fournisseur. Pour Qwen, la région doit être celle du compte Alibaba Cloud.
+Un modèle commun à tout le serveur reste possible avec `LLM_MODEL` et `LLM_API_KEY`, ou `LLM_BASE_URL` pour un Qwen auto-hébergé (vLLM) ;
+il sert aux organisations sans clé. Ces adresses libres sont réservées à l'exploitant du serveur, pour des raisons de sécurité.
 
 Déroulement (graphe LangGraph, `apps/api/src/ai/mission.ts`, exécuté par le worker BullMQ) :
 planification → lecture et extraction → comparaison avec le CRM → enrichissement → scoring → propositions à décider.

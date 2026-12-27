@@ -11,6 +11,7 @@ const schema = z.object({
   TRUST_PROXY: z.coerce.number().int().min(0).default(0),
   // Agents IA : facultatifs, le CRM fonctionne sans eux.
   REDIS_URL: optional,
+  SECRETS_KEY: optional.transform((v) => (v ? Buffer.from(v, 'base64') : undefined)).refine((b) => !b || b.length === 32, 'SECRETS_KEY : 32 octets en base64 (openssl rand -base64 32)'),
   LLM_BASE_URL: optional, // toute API compatible OpenAI : OpenAI, vLLM ou Ollama (Qwen)
   LLM_API_KEY: optional,
   LLM_MODEL: optional,
@@ -34,12 +35,14 @@ function load() {
     trustProxy: e.TRUST_PROXY,
     loginRateLimit: e.LOGIN_RATE_LIMIT,
     redisUrl: e.REDIS_URL,
-    llm: {
-      baseUrl: (e.LLM_BASE_URL ?? 'https://api.openai.com/v1').replace(/\/$/, ''), apiKey: e.LLM_API_KEY,
+    /** Modèle commun, utilisé par les organisations qui n'ont pas choisi leur fournisseur. */
+    serverLlm: e.LLM_MODEL && (e.LLM_API_KEY || e.LLM_BASE_URL) ? {
+      provider: 'server' as const, baseUrl: (e.LLM_BASE_URL ?? 'https://api.openai.com/v1').replace(/\/$/, ''), apiKey: e.LLM_API_KEY,
       model: e.LLM_MODEL, fastModel: e.LLM_MODEL_FAST ?? e.LLM_MODEL, priceInput: e.LLM_PRICE_INPUT, priceOutput: e.LLM_PRICE_OUTPUT,
-    },
-    /** Un modèle, une file d'attente, et une clé sauf pour un serveur local. */
-    aiConfigured: !!(e.REDIS_URL && e.LLM_MODEL && (e.LLM_API_KEY || e.LLM_BASE_URL)),
+      format: 'json_schema' as const, params: { max_completion_tokens: 12_000 },
+    } : null,
+    /** Chiffre les clés saisies dans l'application. */
+    secretsKey: e.SECRETS_KEY,
     braveApiKey: e.BRAVE_SEARCH_API_KEY,
     userAgent: e.CRAWLER_USER_AGENT ?? 'OneAISalesIntelligence/1.0',
     outboundProxyUrl: e.OUTBOUND_PROXY_URL,

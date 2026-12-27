@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { z } from 'zod';
-import { config } from '../common/config.js';
 import { LlmError } from './errors.js';
+import type { LlmConfig } from './providers.js';
 
 export interface Run { agent: string; model: string; promptVersion: string; inputTokens: number; outputTokens: number; costUsd: number | null; latencyMs: number; errorCode: string | null }
 export interface LlmCall<T extends z.ZodType> {
@@ -11,11 +11,20 @@ export interface LlmCall<T extends z.ZodType> {
 export interface LlmHooks { beforeCall(): Promise<void>; record(run: Run): Promise<void> }
 
 const TIMEOUT_MS = 120_000;
-const MAX_OUTPUT_TOKENS = 12_000;
+
+function httpError(status: number, detail: string): LlmError {
+  const msg = `HTTP ${status} ${detail}`;
+  if (status === 402 || /insufficient_quota|arrearage/i.test(detail)) return new LlmError('llm_credit', msg, true);
+  // Gemini répond 400, et non 401, à une clé invalide.
+  if (status === 401 || status === 403 || (status === 400 && /api[ _]?key/i.test(detail))) return new LlmError('llm_auth', msg, true);
+  if (status === 429 || status === 408 || status >= 500) return new LlmError('llm_unavailable', msg, true);
+  return new LlmError('llm_rejected', msg, status === 404);
+}
 
 /** Client d'une API « chat completions » compatible OpenAI, avec sortie structurée validée. */
 export class Llm {
-  constructor(private readonly hooks: LlmHooks, private readonly retryMs = 2000) {}
+  private format: LlmConfig['format'];
+  constructor(private readonly llm: LlmConfig, private readonly hooks: LlmHooks, private readonly retryMs = 2000) { this.format = llm.format; }
 
   async call<T extends z.ZodType>(c: LlmCall<T>): Promise<z.infer<T>> {
     let outages = 0, invalid = 0;
@@ -23,14 +32,15 @@ export class Llm {
       await this.hooks.beforeCall();
       try { return await this.once(c); } catch (e) {
         if (e instanceof LlmError && e.code === 'llm_unavailable' && ++outages <= 2) await sleep(this.retryMs * 2 ** (outages - 1));
+        else if (e instanceof LlmError && e.code === 'llm_rejected' && e.message.startsWith('HTTP 400') && this.format === 'json_schema') this.format = 'json_object'; // modèle sans schéma strict
         else if (!(e instanceof LlmError && e.code === 'llm_invalid_output' && ++invalid <= 1)) throw e;
       }
     }
   }
 
   private async once<T extends z.ZodType>(c: LlmCall<T>): Promise<z.infer<T>> {
-    const { llm } = config();
-    const model = (c.tier === 'fast' ? llm.fastModel : llm.model)!;
+    const { llm, format } = this;
+    const model = c.tier === 'fast' ? llm.fastModel : llm.model;
     const start = Date.now();
     let usage: { prompt_tokens?: number; completion_tokens?: number } = {};
     let errorCode: string | null = null;
@@ -40,23 +50,24 @@ export class Llm {
         method: 'POST', signal: AbortSignal.timeout(TIMEOUT_MS),
         headers: { 'content-type': 'application/json', ...(llm.apiKey && { authorization: `Bearer ${llm.apiKey}` }) },
         body: JSON.stringify({
-          model, max_completion_tokens: MAX_OUTPUT_TOKENS,
-          messages: [{ role: 'system', content: c.system }, { role: 'user', content: c.user }],
-          response_format: { type: 'json_schema', json_schema: { name: c.agent, strict: true, schema } },
+          model, ...llm.params,
+          messages: [
+            { role: 'system', content: format === 'json_schema' ? c.system : `${c.system}\n\nRéponds uniquement par un objet JSON conforme à ce schéma, sans autre texte :\n${JSON.stringify(schema)}` },
+            { role: 'user', content: c.user },
+          ],
+          response_format: format === 'json_schema' ? { type: 'json_schema', json_schema: { name: c.agent, strict: true, schema } } : { type: 'json_object' },
         }),
       }).catch((e) => { throw new LlmError('llm_unavailable', String(e?.cause?.code ?? e?.name), true); });
       if (!res.ok) {
-        const detail = (await res.text().catch(() => '')).slice(0, 300);
-        if (res.status === 401 || res.status === 403) throw new LlmError('llm_auth', detail, true);
-        if (res.status === 429 || res.status >= 500 || res.status === 408) throw new LlmError('llm_unavailable', `HTTP ${res.status} ${detail}`, true);
-        throw new LlmError('llm_rejected', `HTTP ${res.status} ${detail}`, res.status === 404);
+        const text = await res.text().catch(() => '');
+        throw httpError(res.status, (llm.apiKey ? text.replaceAll(llm.apiKey, '***') : text).replace(/\s+/g, ' ').slice(0, 300));
       }
       const body: any = await res.json().catch(() => { throw new LlmError('llm_unavailable', 'réponse illisible', true); });
       usage = body.usage ?? {};
       const choice = body.choices?.[0];
       if (choice?.finish_reason === 'length') throw new LlmError('llm_invalid_output', 'réponse tronquée', false);
       if (choice?.message?.refusal) throw new LlmError('llm_rejected', 'refus du modèle', false);
-      try { return c.schema.parse(JSON.parse(choice.message.content)); } catch { throw new LlmError('llm_invalid_output', 'sortie non conforme au schéma', false); }
+      try { return c.schema.parse(JSON.parse(String(choice.message.content).replace(/^\s*```(?:json)?\s*|\s*```\s*$/g, ''))); } catch { throw new LlmError('llm_invalid_output', 'sortie non conforme au schéma', false); }
     } catch (e) {
       errorCode = e instanceof LlmError ? e.code : 'llm_unavailable';
       // Le détail reste dans les journaux du serveur : il peut contenir des informations du fournisseur.

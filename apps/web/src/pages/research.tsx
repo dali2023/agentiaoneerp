@@ -127,6 +127,59 @@ export function MissionPage() {
   );
 }
 
+const NAMES = { openai: 'OpenAI', qwen: 'Qwen (Alibaba Cloud)', gemini: 'Google Gemini' } as const;
+type ProviderKey = keyof typeof NAMES;
+
+function ProviderSettings() {
+  const query = useGet('/ai/providers');
+  const { t } = useT();
+  return <Section title={t('provider')}><Load query={query}>{(d) => (d.canStoreKeys ? <ProviderPicker d={d} /> : <p className="text-sm text-amber-900">{t('noStore')}</p>)}</Load></Section>;
+}
+function ProviderPicker({ d }: { d: any }) {
+  const { t } = useT();
+  const [picked, setPicked] = useState<ProviderKey>(d.active ?? 'openai');
+  return (
+    <div className="max-w-2xl space-y-4">
+      <p className="text-sm text-stone-600">{t('providerHelp')}</p>
+      {!d.active && d.serverModel && <p className="text-sm">{t('serverDefault')} : <bdi>{d.serverModel}</bdi></p>}
+      <fieldset><legend className="sr-only">{t('provider')}</legend><div className="grid gap-2 sm:grid-cols-3">{(Object.keys(NAMES) as ProviderKey[]).map((k) => (
+        <label key={k} className={`flex cursor-pointer items-center gap-2 rounded-md border px-3 py-2 text-sm ${picked === k ? 'border-brand-700 bg-brand-50' : 'border-stone-300'}`}>
+          <input type="radio" name="provider" className="accent-brand-700" checked={picked === k} onChange={() => setPicked(k)} /><span><bdi>{NAMES[k]}</bdi>{d.active === k && <span className="block text-xs font-medium text-brand-700">{t('inUse')}</span>}</span></label>))}</div></fieldset>
+      <ProviderForm key={picked} provider={picked} saved={d.saved.find((s: any) => s.provider === picked)} />
+    </div>
+  );
+}
+function ProviderForm({ provider, saved }: { provider: ProviderKey; saved?: any }) {
+  const { t } = useT();
+  const l = useLabels();
+  const [formKey, setFormKey] = useState(0);
+  const models = useGet<string[]>(`/ai/providers/${provider}/models`, !!saved);
+  const test = useAction(() => api('POST', `/ai/providers/${provider}/test`));
+  const save = useAction((v: any) => api('PUT', '/ai/providers', { ...v, provider }), () => { setFormKey((k) => k + 1); test.mutate(undefined); });
+  const remove = useAction(() => api('DELETE', `/ai/providers/${provider}`));
+  const num = (v: string | null) => (v === null ? null : Number(v));
+  return (
+    <>
+      <Form key={formKey} action={save} submit={t('saveUse')} onSubmit={(v) => { test.reset(); save.mutate({ ...v, priceInput: num(v.priceInput), priceOutput: num(v.priceOutput) }); }}>
+        <Input label={t('apiKey')} name="apiKey" type="password" dir="ltr" autoComplete="off" required={!saved} minLength={16} help={saved ? `${t('keySaved')} ${saved.keyHint}. ${t('keyKeep')}` : t('keyHelp')} />
+        {provider === 'qwen' && <Select label={t('region')} name="region" options={l.options('rg', ['singapore', 'us', 'china'])} defaultValue={saved?.region ?? 'singapore'} />}
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Input label={t('model')} name="model" required dir="ltr" autoComplete="off" list={`models-${provider}`} defaultValue={saved?.model} help={t('modelHelp')} />
+          <Input label={t('fastModel')} name="fastModel" dir="ltr" autoComplete="off" list={`models-${provider}`} defaultValue={saved?.fastModel} help={t('optional')} />
+          <Input label={t('priceIn')} name="priceInput" type="number" min={0} step="any" defaultValue={saved?.priceInput} help={t('optional')} />
+          <Input label={t('priceOut')} name="priceOutput" type="number" min={0} step="any" defaultValue={saved?.priceOutput} help={t('optional')} />
+        </div>
+        <datalist id={`models-${provider}`}>{models.data?.map((m) => <option key={m} value={m} />)}</datalist>
+      </Form>
+      {saved && <div className="space-y-3 border-t border-stone-200 pt-4">
+        <div className="flex flex-wrap gap-2"><button className="btn-2" disabled={test.isPending} onClick={() => test.mutate(undefined)}>{t(test.isPending ? 'testing' : 'testConn')}</button><button className="btn-2 !text-red-800" disabled={remove.isPending} onClick={() => { if (confirm(t('confirmRemove'))) remove.mutate(undefined); }}>{t('removeKey')}</button></div>
+        <ErrorNote error={test.error ?? remove.error} />
+        {test.data && (test.data.ok ? <p role="status" className="text-sm font-medium text-brand-700">{t('testOk')}</p> : <div role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-900"><p>{t(`w_${test.data.code}` as Key)} (<bdi>{test.data.model}</bdi>)</p><p dir="ltr" className="mt-1 break-words text-start text-xs">{test.data.detail}</p></div>)}
+      </div>}
+    </>
+  );
+}
+
 export function SourcesPage() {
   const { t, dateTime, lang } = useT();
   const l = useLabels();
@@ -147,6 +200,7 @@ export function SourcesPage() {
           <tbody className="divide-y divide-stone-100">{rows.map((s) => <tr key={s.id}><td><b className="font-medium">{s.name}</b><br /><ExternalLink href={s.url} /></td><td>{l.country(s.countryCode)}</td>
             <td>{s.lastCheckedAt && <>{dateTime(s.lastCheckedAt)}<br /><span className={s.lastStatus === 'ok' ? 'text-brand-700' : 'text-amber-800'}>{t(`x_${s.lastStatus}` as Key)}</span></>}</td>
             <td><button className="btn-2" disabled={update.isPending} onClick={() => update.mutate({ id: s.id, isActive: !s.isActive })}>{t(s.isActive ? 'deactivate' : 'activate')}</button></td></tr>)}</tbody></table>) : <p className="p-6 text-sm text-stone-500">{t('none')}</p>}</Load></div>
+      {can('ai:credentials') && <div className="mb-5"><ProviderSettings /></div>}
       <Section title={t('aiSettings')}><Load query={status}>{(s) => (
         <div className="max-w-2xl space-y-4"><p className="text-sm">{t('usageMonth')} : <bdi>{s.usage.tokens.toLocaleString(lang)} / {s.monthlyTokenLimit.toLocaleString(lang)} {t('tokens')}</bdi>{s.usage.costUsd !== null && <> · <bdi dir="ltr">{s.usage.costUsd.toFixed(2)} USD</bdi></>}</p>
           <Form action={save} onSubmit={save.mutate}>

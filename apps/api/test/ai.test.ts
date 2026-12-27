@@ -17,7 +17,7 @@ let handlers: Record<string, (user: string, n: number) => any>, requests: any[],
 
 async function call(method: string, path: string, token: string, body?: unknown) {
   const res = await fetch(`${base}/api/v1${path}`, { method, body: body === undefined ? undefined : JSON.stringify(body), headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` } });
-  return { status: res.status, body: await res.json() };
+  return { status: res.status, body: res.status === 204 ? null : await res.json() };
 }
 async function finish(id: string, token = A) {
   for (let i = 0; i < 150; i++) {
@@ -29,6 +29,16 @@ async function finish(id: string, token = A) {
 }
 const start = (body: object = {}) => call('POST', '/ai/research', A, { objective: 'Trouver des industries à équiper en ERP', sourceIds: [source], ...body });
 const run = async (body: object = {}) => { const r = await start(body); expect(r.status, JSON.stringify(r.body)).toBe(202); return finish(r.body.taskId); };
+
+// En mode json_object, le nom de l'agent ne figure pas dans la requête : on le reconnaît à son schéma.
+const agentOf = (b: any) => { const s = b.messages[0].content; return s.includes('"followLinks"') ? 'research' : s.includes('"belongsToOrganization"') ? 'enrichment' : s.includes('"assessments"') ? 'scoring' : 'connection_test'; };
+// Les adresses des fournisseurs sont fixes : on les détourne vers le faux modèle.
+const realFetch = globalThis.fetch;
+globalThis.fetch = ((u: any, o: any = {}) => {
+  const url = new URL(String(u));
+  if (url.hostname === '127.0.0.1') return realFetch(u, o);
+  return realFetch(`http://127.0.0.1:18089${url.pathname}`, { ...o, headers: { ...o.headers, 'x-test-host': url.host } });
+}) as any;
 
 const org = (name: string, o: object = {}) => ({ name, countryCode: 'TN', sectorKey: 'industry', city: null, website: null, companyType: 'private', description: null, contacts: [], ...o });
 const PAGES: Record<string, string> = {
@@ -50,12 +60,14 @@ const defaults = () => ({
 
 beforeAll(async () => {
   llm = createServer((req, res) => {
+    if (req.method === 'GET') { res.end(JSON.stringify({ data: [{ id: 'models/m-b' }, { id: 'm-a' }] })); return; }
     let raw = '';
     req.on('data', (c) => { raw += c; }).on('end', async () => {
-      const body = JSON.parse(raw), agent = body.response_format.json_schema.name;
-      requests.push({ agent, body, auth: req.headers.authorization });
+      const body = JSON.parse(raw), agent = body.response_format.json_schema?.name ?? agentOf(body);
+      requests.push({ agent, body, url: req.url, host: req.headers['x-test-host'], auth: req.headers.authorization });
       await hold;
       const out = handlers[agent]!(body.messages[1].content, requests.filter((r) => r.agent === agent).length);
+      if (out?.error) { res.writeHead(out.status).end(out.error); return; }
       if (typeof out === 'number') { res.writeHead(out).end('{}'); return; }
       res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: typeof out === 'string' ? out : JSON.stringify(out) } }], usage: { prompt_tokens: 100, completion_tokens: 50 } }));
     });
@@ -201,4 +213,51 @@ test('recherche web : requêtes planifiées, réseaux sociaux exclus, page trouv
   expect(seen).toEqual(['usines sousse', 'annuaire industrie']);
   expect(t).toMatchObject({ status: 'partial', warnings: ['search_failed'], candidates: [{ name: 'Gamma Textile Fictif', city: 'Sousse' }] });
   expect(t.events.map((e: any) => e.type)).toEqual(['planned', 'page', 'deduped', 'scored']);
+});
+
+test('clé par organisation : OpenAI, Qwen, Gemini, chiffrement et secret jamais renvoyé', async () => {
+  const KEY = 'cle-secrete-de-test-0123456789', save = (b: object, token = A) => call('PUT', '/ai/providers', token, b);
+  const expected = {
+    openai: ['api.openai.com', '/v1/chat/completions', 'json_schema'], gemini: ['generativelanguage.googleapis.com', '/v1beta/openai/chat/completions', 'json_schema'],
+    qwen: ['dashscope-us.aliyuncs.com', '/compatible-mode/v1/chat/completions', 'json_object'],
+  };
+  expect((await save({ provider: 'openai', model: 'm' })).body.error.code).toBe('key_required');
+  for (const [provider, [host, url, format]] of Object.entries(expected)) {
+    expect((await save({ provider, apiKey: `${KEY}-${provider}`, model: `${provider}-fort`, fastModel: `${provider}-rapide`, region: 'us' })).status).toBe(200);
+    requests = [];
+    const t = await run();
+    expect(t.candidates).toHaveLength(3);
+    for (const r of requests) { expect(r).toMatchObject({ host, url, auth: `Bearer ${KEY}-${provider}` }); expect(r.body.response_format.type).toBe(format); }
+    expect(new Set(requests.map((r) => r.body.model))).toEqual(new Set([`${provider}-fort`, `${provider}-rapide`]));
+  }
+  // Changer de modèle sans ressaisir la clé.
+  expect((await save({ provider: 'gemini', model: 'gemini-autre' })).status).toBe(200);
+  expect((await call('GET', '/ai/status', A)).body).toMatchObject({ configured: true, provider: 'gemini', model: 'gemini-autre' });
+  expect((await call('GET', '/ai/providers/gemini/models', A)).body).toEqual(['m-a', 'm-b']);
+  for (const path of ['/ai/providers', '/ai/status', '/audit-logs?pageSize=100']) expect(JSON.stringify((await call('GET', path, A)).body)).not.toContain('cle-secrete');
+  expect((await call('GET', '/ai/providers', A)).body.saved.map((p: any) => p.keyHint)).toEqual(['mini', 'enai', 'qwen']);
+  const { rows } = await owner.query("SELECT * FROM ai_providers WHERE provider = 'openai'");
+  expect(JSON.stringify(rows)).not.toContain('cle-secrete');
+  // Isolation : l'autre organisation reste sur le modèle du serveur ; un chiffré recopié est illisible.
+  expect((await call('GET', '/ai/status', B)).body.provider).toBe('server');
+  expect((await call('POST', '/ai/providers/openai/test', B)).status).toBe(404);
+  await save({ provider: 'openai', apiKey: 'autre-cle-0123456789', model: 'm' }, B);
+  await owner.query("UPDATE ai_providers SET key_ciphertext = $1 WHERE provider = 'openai'", [rows[0].key_ciphertext]);
+  expect((await call('GET', '/ai/status', B)).body).toMatchObject({ configured: false, problem: 'key_unreadable' });
+  expect((await call('DELETE', '/ai/providers/gemini', A)).status).toBe(204);
+  expect((await call('GET', '/ai/status', A)).body.provider).toBe('server');
+});
+
+test('test de connexion : succès, repli sans schéma strict, clé fausse, crédit épuisé', async () => {
+  const KEY = 'cle-de-test-0123456789';
+  await call('PUT', '/ai/providers', A, { provider: 'gemini', apiKey: KEY, model: 'g' });
+  const check = async (h: (u: string, n: number) => any) => { requests = []; handlers.connection_test = h; return (await call('POST', '/ai/providers/gemini/test', A)).body; };
+  expect(await check(() => ({ ok: true }))).toEqual({ ok: true, model: 'g' });
+  expect(await check((_, n) => (n === 1 ? { status: 400, error: 'response_format not supported' } : '```json\n{"ok":true}\n```'))).toMatchObject({ ok: true });
+  expect(requests.map((r) => r.body.response_format.type)).toEqual(['json_schema', 'json_object']);
+  const bad = await check(() => ({ status: 400, error: `[{"error":{"message":"Please pass a valid API key ${KEY}"}}]` }));
+  expect(bad).toMatchObject({ ok: false, code: 'llm_auth' }); expect(bad.detail).not.toContain(KEY); expect(requests).toHaveLength(1);
+  expect(await check(() => ({ status: 429, error: '{"code":"insufficient_quota"}' }))).toMatchObject({ code: 'llm_credit' });
+  const login = await (await fetch(`${base}/api/v1/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ organization: 'ia-alpha', email: 'rep@x.example', password: PW }) })).json();
+  for (const [m, p] of [['GET', '/ai/providers'], ['POST', '/ai/providers/gemini/test'], ['DELETE', '/ai/providers/gemini']]) expect((await call(m!, p!, login.accessToken)).status).toBe(403);
 });
