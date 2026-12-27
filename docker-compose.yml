@@ -1,0 +1,46 @@
+# Déploiement local. En production : TLS via un reverse proxy (Traefik) et COOKIE_SECURE=true.
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: oneai_owner
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      POSTGRES_DB: oneai
+    volumes: [pgdata:/var/lib/postgresql/data]
+    ports: ["127.0.0.1:5432:5432"]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U oneai_owner -d oneai"], interval: 5s, retries: 12 }
+
+  migrate:
+    build: { context: ., dockerfile: apps/api/Dockerfile }
+    image: oneai-api
+    command: sh -c "node dist/database/migrate.js && node dist/database/seed.js"
+    environment:
+      MIGRATION_DATABASE_URL: postgres://oneai_owner:${POSTGRES_PASSWORD:?}@postgres:5432/oneai
+      DATABASE_URL: postgres://oneai_app:${APP_DB_PASSWORD:?}@postgres:5432/oneai
+      JWT_SECRET: ${JWT_SECRET:?}
+      PLATFORM_ADMIN_EMAIL: ${PLATFORM_ADMIN_EMAIL:-}
+      PLATFORM_ADMIN_PASSWORD: ${PLATFORM_ADMIN_PASSWORD:-}
+      SEED_DEMO: ${SEED_DEMO:-false}
+      DEMO_PASSWORD: ${DEMO_PASSWORD:-}
+    depends_on: { postgres: { condition: service_healthy } }
+
+  api:
+    image: oneai-api
+    environment:
+      DATABASE_URL: postgres://oneai_app:${APP_DB_PASSWORD:?}@postgres:5432/oneai
+      JWT_SECRET: ${JWT_SECRET:?}
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+      TRUST_PROXY: 1
+      LOGIN_RATE_LIMIT: ${LOGIN_RATE_LIMIT:-10}
+    depends_on: { migrate: { condition: service_completed_successfully } }
+    healthcheck: { test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/v1/health"], interval: 10s, retries: 6 }
+    restart: unless-stopped
+
+  web:
+    build: { context: ., dockerfile: apps/web/Dockerfile }
+    image: oneai-web
+    ports: ["127.0.0.1:8080:80"]
+    depends_on: { api: { condition: service_healthy } }
+    restart: unless-stopped
+
+volumes: { pgdata: {} }

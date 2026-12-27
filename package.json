@@ -1,0 +1,16 @@
+{
+  "name": "one-ai-sales-intelligence",
+  "private": true,
+  "version": "0.1.0",
+  "engines": { "node": ">=22.12" },
+  "workspaces": ["apps/*"],
+  "scripts": {
+    "build": "npm run build --workspaces",
+    "typecheck": "npm run typecheck --workspaces",
+    "test": "npm run test -w @oneai/api",
+    "db:migrate": "npm run migrate -w @oneai/api",
+    "db:seed": "npm run seed -w @oneai/api",
+    "dev:api": "npm run dev -w @oneai/api",
+    "dev:web": "npm run dev -w @oneai/web"
+  }
+}

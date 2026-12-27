@@ -1,0 +1,22 @@
+import pg from 'pg';
+import { migrate } from '../dist/database/migrate.js';
+
+/** Base jetable. TEST_ADMIN_DATABASE_URL désigne un superutilisateur PostgreSQL de test. */
+export default async function setup() {
+  const admin = process.env.TEST_ADMIN_DATABASE_URL;
+  if (!admin) throw new Error('TEST_ADMIN_DATABASE_URL est requis, ex. postgres://postgres:postgres@localhost:5432/postgres');
+  const name = `oneai_test_${process.pid}`;
+  const client = new pg.Client({ connectionString: admin });
+  await client.connect();
+  await client.query(`CREATE DATABASE ${name}`);
+  const url = new URL(admin);
+  url.pathname = `/${name}`;
+  await migrate(url.href, 'test-app-password');
+  process.env.TEST_OWNER_URL = url.href;
+  url.username = 'oneai_app'; url.password = 'test-app-password';
+  Object.assign(process.env, { NODE_ENV: 'test', DATABASE_URL: url.href, JWT_SECRET: 'test-secret-test-secret-test-secret-42', COOKIE_SECURE: 'false', LOGIN_RATE_LIMIT: '1000' });
+  return async () => {
+    await client.query(`DROP DATABASE ${name} WITH (FORCE)`);
+    await client.end();
+  };
+}
