@@ -4,6 +4,7 @@ import { api, CRITERIA, qs, useCan, useGet, type Page } from '../api';
 import { useT, type Key } from '../i18n';
 import { DataTable, ErrorNote, ExternalLink, Form, Header, Input, Load, Modal, Score, SearchBox, Section, Select, Textarea, useAction, useFilters, useLabels, Verified } from '../ui';
 import { CompanyInfo, Contacts } from './companies';
+import { MessageForm, MessageStatus } from './messages';
 
 const STATUS = ['detected', 'to_qualify', 'qualified', 'watch', 'disqualified'];
 
@@ -56,10 +57,11 @@ export function ProspectPage() {
   const l = useLabels();
   const can = useCan();
   const write = can('crm:write');
-  const [modal, setModal] = useState<'score' | 'opp' | 'task' | null>(null);
+  const [modal, setModal] = useState<'score' | 'opp' | 'task' | 'mail' | null>(null);
   const [formKey, setFormKey] = useState(0);
   const query = useGet(`/prospects/${id}`);
   const activities = useGet<Page>(`/activities${qs({ prospectId: id, pageSize: 50 })}`);
+  const messages = useGet<Page>(`/messages${qs({ prospectId: id })}`);
   const users = useGet<Page>('/users?pageSize=100', can('crm:assign') && can('users:read'));
   const update = useAction((v: any) => api('PATCH', `/prospects/${id}`, v));
   const addOpp = useAction((v: any) => api('POST', '/opportunities', v), () => setModal(null));
@@ -70,7 +72,7 @@ export function ProspectPage() {
       const latest = p.scores[0];
       return (
         <>
-          <Header title={<span className="flex flex-wrap items-center gap-4">{p.company.name}<span className="text-base font-normal"><Score p={p} /></span></span>}>{write && <><button className="btn-2" onClick={() => setModal('task')}>{t('newTask')}</button><button className="btn" onClick={() => setModal('opp')}>{t('newOpportunity')}</button></>}</Header>
+          <Header title={<span className="flex flex-wrap items-center gap-4">{p.company.name}<span className="text-base font-normal"><Score p={p} /></span></span>}>{write && <><button className="btn-2" onClick={() => setModal('mail')}>{t('newMessage')}</button><button className="btn-2" onClick={() => setModal('task')}>{t('newTask')}</button><button className="btn" onClick={() => setModal('opp')}>{t('newOpportunity')}</button></>}</Header>
           <div className="mb-5 grid gap-4 sm:grid-cols-2 lg:max-w-xl">
             <Select label={t('status')} disabled={!write || update.isPending} options={l.options('s', STATUS)} value={p.status} onChange={(e) => update.mutate({ status: e.target.value })} />
             {can('crm:assign') && users.data ? <Select label={t('owner')} disabled={update.isPending} empty={t('unassigned')} options={users.data.items.filter((u: any) => u.isActive || u.id === p.assignedTo).map((u: any) => [u.id, u.fullName])} value={p.assignedTo ?? ''} onChange={(e) => update.mutate({ assignedTo: e.target.value || null })} />
@@ -96,6 +98,7 @@ export function ProspectPage() {
             </div>
             <div className="space-y-5">
               <Section title={t('opportunities')}>{p.opportunities.length ? <ul className="divide-y divide-stone-100">{p.opportunities.map((o: any) => <li key={o.id} className="flex justify-between gap-3 py-2 text-sm first:pt-0 last:pb-0"><span><b className="font-medium">{o.title}</b><br /><span className="text-stone-600">{l.stage({ key: o.stageKey, name: o.stageName })}</span></span><span className="whitespace-nowrap">{o.amount === null ? t('noAmount') : money(o.amount, o.currency)}</span></li>)}</ul> : <p className="text-sm text-stone-500">{t('none')}</p>}</Section>
+              {!!messages.data?.items.length && <Section title={t('messages')}><ul className="divide-y divide-stone-100">{messages.data.items.map((m) => <li key={m.id} className="flex justify-between gap-3 py-2 text-sm first:pt-0 last:pb-0"><Link className="text-brand-700 hover:underline" to={`/messages/${m.id}`}><bdi>{m.subject || t('mg_draft')}</bdi></Link><MessageStatus s={m.status} /></li>)}</ul></Section>}
               <Section title={t('contacts')}><Contacts items={p.contacts} /></Section>
               <Section title={t('history')}>
                 {write && <div className="mb-4 border-b border-stone-200 pb-4" key={formKey}><Form action={addActivity} submit={t('add')} onSubmit={(v) => addActivity.mutate({ ...v, prospectId: id })}><Select label={t('type')} name="type" options={l.options('a', ['note', 'call', 'meeting', 'email'])} /><Textarea label={t('activityText')} name="content" required /></Form></div>}
@@ -103,6 +106,7 @@ export function ProspectPage() {
               </Section>
             </div>
           </div>
+          {modal === 'mail' && <MessageForm prospectId={p.id} contacts={p.contacts} onClose={() => setModal(null)} />}
           {modal === 'score' && <ScoreForm p={p} onClose={() => setModal(null)} />}
           {modal === 'task' && <Modal title={t('newTask')} onClose={() => setModal(null)}><Form action={addTask} onCancel={() => setModal(null)} onSubmit={(v) => addTask.mutate({ ...v, dueAt: v.dueAt && new Date(v.dueAt).toISOString(), prospectId: id })}><Input label={t('title')} name="title" required minLength={2} /><Input label={t('due')} name="dueAt" type="datetime-local" /></Form></Modal>}
           {modal === 'opp' && <Modal title={t('newOpportunity')} onClose={() => setModal(null)}><Form action={addOpp} onCancel={() => setModal(null)} onSubmit={(v) => addOpp.mutate({ ...v, amount: v.amount === null ? null : Number(v.amount), prospectId: id })}>

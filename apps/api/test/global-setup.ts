@@ -18,7 +18,7 @@ export default async function setup() {
   url.username = 'oneai_app'; url.password = 'test-app-password';
   Object.assign(process.env, {
     NODE_ENV: 'test', DATABASE_URL: url.href, JWT_SECRET: 'test-secret-test-secret-test-secret-42', COOKIE_SECURE: 'false', LOGIN_RATE_LIMIT: '1000',
-    REDIS_URL: redis, SECRETS_KEY: Buffer.alloc(32, 7).toString('base64'), LLM_BASE_URL: 'http://127.0.0.1:18089/v1', LLM_API_KEY: 'test-key', LLM_MODEL: 'test-strong', LLM_MODEL_FAST: 'test-fast', LLM_PRICE_INPUT: '1', LLM_PRICE_OUTPUT: '2',
+    REDIS_URL: redis, SMTP_ALLOW_PRIVATE_HOSTS: 'true', PUBLIC_URL: 'https://oneai.example', SECRETS_KEY: Buffer.alloc(32, 7).toString('base64'), LLM_BASE_URL: 'http://127.0.0.1:18089/v1', LLM_API_KEY: 'test-key', LLM_MODEL: 'test-strong', LLM_MODEL_FAST: 'test-fast', LLM_PRICE_INPUT: '1', LLM_PRICE_OUTPUT: '2',
   });
   return async () => {
     await client.query(`DROP DATABASE ${name} WITH (FORCE)`);

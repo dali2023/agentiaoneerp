@@ -3,10 +3,11 @@ import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { z } from 'zod';
 import { audit, Auth, CurrentAuth, DocBody, DocQuery, found, httpUrl, Id, like, optionalText, pageQuery, paginate, patch, Require, Where, ZBody, ZQuery } from '../common/http.js';
 import { Db, type Tx } from '../database/db.js';
+import { contactsOf } from './companies.controller.js';
 import { computeScore, CRITERIA } from './scoring.js';
 
 /** Sans crm:read_all, un utilisateur ne voit que ce qui lui est affecté. */
-const scope = (where: Where, auth: Auth, column: string) => (auth.permissions.has('crm:read_all') ? where : where.add(`${column} = ?`, auth.userId));
+export const scope = (where: Where, auth: Auth, column: string) => (auth.permissions.has('crm:read_all') ? where : where.add(`${column} = ?`, auth.userId));
 
 /** Affectation demandée, ou soi-même par défaut ; affecter à autrui exige crm:assign. */
 function assignee(auth: Auth, requested: string | null | undefined): string | null {
@@ -15,7 +16,7 @@ function assignee(auth: Auth, requested: string | null | undefined): string | nu
   return requested;
 }
 
-async function visible(tx: Tx, auth: Auth, table: 'prospects' | 'opportunities' | 'tasks', id: string, lock = false) {
+export async function visible(tx: Tx, auth: Auth, table: 'prospects' | 'opportunities' | 'tasks', id: string, lock = false) {
   const where = scope(new Where().add('id = ?', id), auth, 'assigned_to');
   return found(await tx.one(`SELECT * FROM ${table} ${where.sql} ${lock ? 'FOR UPDATE' : ''}`, where.params));
 }
@@ -103,7 +104,7 @@ export class ProspectsController {
       return {
         ...p,
         company: await tx.one('SELECT * FROM companies WHERE id = $1', [p.companyId]),
-        contacts: await tx.many('SELECT * FROM contacts WHERE company_id = $1 ORDER BY full_name', [p.companyId]),
+        contacts: await contactsOf(tx, p.companyId),
         assignedName: (await tx.one('SELECT full_name FROM users WHERE id = $1', [p.assignedTo]))?.fullName ?? null,
         assessments: await tx.many('SELECT * FROM prospect_assessments WHERE prospect_id = $1', [id]),
         scores: await tx.many('SELECT * FROM prospect_scores WHERE prospect_id = $1 ORDER BY created_at DESC LIMIT 20', [id]),

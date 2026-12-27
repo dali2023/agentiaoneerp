@@ -108,10 +108,13 @@ export function CompanyInfo({ c }: { c: any }) {
 
 export function Contacts({ items }: { items: any[] }) {
   const { t } = useT();
+  const can = useCan();
+  const stop = useAction((id: string) => api('POST', `/contacts/${id}/opt-out`));
   if (!items.length) return <p className="text-sm text-stone-500">{t('none')}</p>;
   return <ul className="divide-y divide-stone-100">{items.map((k) => (
     <li key={k.id} className="py-2.5 text-sm first:pt-0 last:pb-0">
       <div className="flex justify-between gap-3"><span><b className="font-medium">{k.fullName}</b>{k.jobTitle && <span className="text-stone-600"> · {k.jobTitle}</span>}</span><Verified status={k.verificationStatus} /></div>
-      <div className="mt-0.5 flex flex-wrap gap-x-4">{k.email && <a dir="ltr" className="text-brand-700" href={`mailto:${k.email}`}>{k.email}</a>}{k.phone && <a dir="ltr" className="text-brand-700" href={`tel:${k.phone}`}>{k.phone}</a>}{!k.email && !k.phone && <span className="text-stone-500">{t('unknown')}</span>}</div>
+      <div className="mt-0.5 flex flex-wrap gap-x-4">{k.email && <a dir="ltr" className="text-brand-700" href={`mailto:${k.email}`}>{k.email}</a>}{k.phone && <a dir="ltr" className="text-brand-700" href={`tel:${k.phone}`}>{k.phone}</a>}{!k.email && !k.phone && <span className="text-stone-500">{t('unknown')}</span>}
+        {k.optedOut ? <span className="text-xs font-medium text-red-700">{t('optedOut')}</span> : k.email && can('companies:write') && <button className="text-xs text-stone-600 underline" disabled={stop.isPending} onClick={() => { if (confirm(t('confirmOptOut'))) stop.mutate(k.id); }}>{t('optOut')}</button>}</div>
     </li>))}</ul>;
 }

@@ -198,7 +198,7 @@ test('isolation, permissions et validation des lancements', async () => {
   expect((await call('GET', `/ai/tasks/${list.items[0].id}`, rep)).status).toBe(404);
   expect((await call('PUT', '/ai/settings', rep, { monthlyTokenLimit: 1 })).status).toBe(403);
   expect((await call('GET', '/ai/tasks', viewer)).status).toBe(403);
-  expect((await owner.query('SELECT 1 FROM ai_runs WHERE tenant_id <> $1', [tenantA])).rowCount).toBe(0);
+  expect((await owner.query("SELECT 1 FROM ai_runs r JOIN tenants t ON t.id = r.tenant_id WHERE t.slug = 'ia-beta'")).rowCount).toBe(0);
 });
 
 test('recherche web : requêtes planifiées, réseaux sociaux exclus, page trouvée lue', async () => {

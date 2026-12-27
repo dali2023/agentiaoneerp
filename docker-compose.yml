@@ -37,6 +37,8 @@ services:
       <<: &ai
         REDIS_URL: redis://redis:6379
         SECRETS_KEY: ${SECRETS_KEY:-}
+        PUBLIC_URL: ${PUBLIC_URL:-}
+        SMTP_ALLOW_PRIVATE_HOSTS: ${SMTP_ALLOW_PRIVATE_HOSTS:-false}
         LLM_BASE_URL: ${LLM_BASE_URL:-}
         LLM_API_KEY: ${LLM_API_KEY:-}
         LLM_MODEL: ${LLM_MODEL:-}

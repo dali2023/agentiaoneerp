@@ -7,6 +7,8 @@ export const PERMISSIONS = [
   'ai:run',        // lancer une mission et décider de ses propositions
   'ai:credentials', // fournisseur d'IA et clé
   'ai:manage',     // sources autorisées, profil et quota
+  'messages:approve', // autoriser un envoi externe
+  'messages:manage',  // serveur d'envoi, signature, limites
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -16,11 +18,11 @@ const SELL: Permission[] = ['users:read', 'companies:read', 'companies:write', '
 /** Rôles copiés dans chaque nouvelle organisation. Le Super Admin SaaS vit hors tenant. */
 export const DEFAULT_ROLES = {
   tenant_admin: [...PERMISSIONS],
-  sales_director: [...SELL, 'crm:read_all', 'crm:assign', 'scoring:manage', 'markets:manage', 'audit:read', 'ai:manage'],
-  sales_manager: [...SELL, 'crm:read_all', 'crm:assign', 'markets:manage', 'ai:manage'],
+  sales_director: [...SELL, 'crm:read_all', 'crm:assign', 'scoring:manage', 'markets:manage', 'audit:read', 'ai:manage', 'messages:approve'],
+  sales_manager: [...SELL, 'crm:read_all', 'crm:assign', 'markets:manage', 'ai:manage', 'messages:approve'],
   sales_rep: SELL,
   intelligence_analyst: [...SELL, 'crm:read_all', 'markets:manage', 'ai:manage'],
-  approver: READ,
+  approver: [...READ, 'messages:approve'],
   viewer: READ,
 } satisfies Record<string, Permission[]>;
 

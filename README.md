@@ -12,9 +12,11 @@ Référence fonctionnelle : [`docs/cahier-des-charges-v1.md`](docs/cahier-des-ch
 | 3 | Recherche, sources, déduplication | Livré, sauf fusion de doublons et lecture des PDF |
 | 4 | Scoring et qualification | Livré, saisie humaine ou proposition de l'agent |
 | 5 | Orchestrateur et agents | Livré pour la recherche, l'enrichissement et le scoring ; assistant conversationnel à faire |
-| 6 à 9 | Veille et appels d'offres, validation et envoi d'emails, ONE ERP, rapports avancés | À faire |
+| 6 | Veille et appels d'offres | À faire |
+| 7 | Validation humaine et communication | Livré pour les emails ; modèles paramétrables, campagnes et lecture des réponses à faire |
+| 8 et 9 | ONE ERP, rapports avancés | À faire |
 
-Aucun envoi externe n'existe dans cette version. Les marchés (`/markets`) sont disponibles par API, sans écran.
+Les marchés (`/markets`) sont disponibles par API, sans écran.
 
 ## Agents IA
 
@@ -38,7 +40,23 @@ planification → lecture et extraction → comparaison avec le CRM → enrichis
   Avec `OUTBOUND_PROXY_URL`, c'est au proxy de refuser les adresses internes. Les conditions d'utilisation de chaque source restent à vérifier par vos soins.
 - **Injection de consignes** : les pages sont transmises comme données délimitées et les agents n'ont aucun outil ; ils ne peuvent que proposer.
 - **Coûts** : quota mensuel de jetons par organisation, 3 missions simultanées, chaque appel tracé dans `ai_runs`.
-- **Données envoyées au fournisseur du modèle** : texte des pages lues, objectif et description de votre offre. Aucune donnée du CRM.
+- **Données envoyées au fournisseur du modèle** : texte des pages lues, objectif et description de votre offre. Pour un brouillon d'email : aussi l'entreprise,
+  la fonction du contact, le besoin, les justificatifs du score et les cinq dernières activités. Nom, email et téléphone du contact sont retirés ; d'autres noms cités dans une note ne le sont pas.
+
+## Emails et validation
+
+Brouillon (IA ou manuel) → soumission → approbation → envoi SMTP → activité dans le CRM et date de prochaine relance.
+
+1. Définir `SECRETS_KEY`, et `PUBLIC_URL` pour le lien de désinscription, dans `.env`.
+2. Dans « Envoi d'emails » (administrateur) : compte SMTP, expéditeur, signature, limite d'envois, délai de relance. Envoyer l'email de test.
+3. Configurer SPF, DKIM et DMARC chez votre hébergeur de domaine, sinon les messages risquent d'arriver en indésirables.
+
+- **Rien ne part sans approbation.** Elle porte sur l'empreinte de l'expéditeur, du destinataire, de l'objet et du texte ; elle est recalculée juste avant l'envoi.
+  Toute différence bloque l'envoi. Rôles qui approuvent : administrateur, directeur, responsable commercial, approbateur. Une seconde personne peut être exigée.
+- **Pas de doublon.** Un refus passager est réessayé jusqu'à 5 fois. Si la connexion est coupée pendant la transmission, le message passe « à vérifier » et n'est jamais renvoyé seul.
+- **Risque** calculé par des règles : prix ou engagement, chiffre ou lien sans source, contact non confirmé, premier email.
+- **Désinscription** : par adresse, vérifiée à la soumission, à l'approbation et à l'envoi.
+- Authentification par mot de passe SMTP uniquement. OAuth, que certains hébergeurs exigent, n'est pas pris en charge.
 
 ## Démarrer avec Docker
 

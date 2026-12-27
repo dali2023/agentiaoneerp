@@ -7,7 +7,7 @@ import { checkUrl } from '../ai/fetcher.js';
 import { Llm } from '../ai/llm.js';
 import { failTask, type MissionInput } from '../ai/mission.js';
 import { type LlmConfig, listModels, PROVIDERS, QWEN_REGIONS, type QwenRegion, resolveLlm, secretContext, toLlmConfig } from '../ai/providers.js';
-import { MissionQueue } from '../ai/queue.js';
+import { JobQueue } from '../ai/queue.js';
 import { config } from '../common/config.js';
 import { audit, Auth, CurrentAuth, DocBody, DocQuery, found, httpUrl, Id, optionalText, pageQuery, paginate, patch, Require, Where, ZBody, ZQuery } from '../common/http.js';
 import { encryptSecret } from '../common/secrets.js';
@@ -68,7 +68,7 @@ export class DataSourcesController {
 
 @ApiTags('Agents IA') @ApiBearerAuth() @Controller('ai')
 export class AiController {
-  constructor(private readonly db: Db, private readonly queue: MissionQueue) {}
+  constructor(private readonly db: Db, private readonly queue: JobQueue) {}
 
   @Get('status') @Require('ai:run')
   status(@CurrentAuth() auth: Auth) {

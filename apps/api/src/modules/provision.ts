@@ -35,6 +35,7 @@ export function provisionTenant(db: Db, input: NewTenant, requestId: string): Pr
     }
     await tx.many('INSERT INTO scoring_configs (tenant_id, weights) VALUES ($1,$2)', [id, JSON.stringify(DEFAULT_WEIGHTS)]);
     await tx.many('INSERT INTO ai_settings (tenant_id) VALUES ($1)', [id]);
+    await tx.many('INSERT INTO email_settings (tenant_id) VALUES ($1)', [id]);
     const adminId = await insertUser(tx, id, { ...input.admin, language: input.language, roles: ['tenant_admin'] });
     await audit(tx, { tenantId: id, userId: null, requestId }, 'tenant.create', 'tenant', id, { slug: input.slug });
     return { id, adminId };

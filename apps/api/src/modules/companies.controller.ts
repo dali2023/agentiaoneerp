@@ -33,6 +33,9 @@ export const findDuplicates = (tx: Tx, c: { name: string; website?: string | nul
        OR (similarity(normalized_name, $1) >= 0.55 AND (country_code = $3 OR country_code IS NULL OR $3::text IS NULL))
    ) d ORDER BY match, similarity DESC LIMIT 5`, [normalizeName(c.name), domainOf(c.website), c.countryCode ?? null]);
 
+export const contactsOf = (tx: Tx, companyId: string) => tx.many(
+  'SELECT k.*, EXISTS (SELECT 1 FROM email_optouts o WHERE o.email = lower(k.email)) AS opted_out FROM contacts k WHERE k.company_id = $1 ORDER BY k.full_name', [companyId]);
+
 export const verifiedAt = (status?: string) => (status === undefined ? undefined : status === 'confirmed' ? new Date() : null);
 
 export type NewCompany = Partial<Omit<z.infer<typeof companyFields>, 'name'>> & { name: string };
@@ -83,7 +86,7 @@ export class CompaniesController {
   get(@CurrentAuth() auth: Auth, @Id() id: string) {
     return this.db.tenant(auth.tenantId, async (tx) => ({
       ...found(await tx.one('SELECT * FROM companies WHERE id = $1', [id])),
-      contacts: await tx.many('SELECT * FROM contacts WHERE company_id = $1 ORDER BY full_name', [id]),
+      contacts: await contactsOf(tx, id),
     }));
   }
 

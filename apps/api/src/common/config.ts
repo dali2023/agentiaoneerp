@@ -21,6 +21,9 @@ const schema = z.object({
   BRAVE_SEARCH_API_KEY: optional,
   CRAWLER_USER_AGENT: optional,
   OUTBOUND_PROXY_URL: optional,
+  // Emails
+  PUBLIC_URL: optional.transform((v) => v?.replace(/\/$/, '')).refine((v) => !v || /^https?:\/\/[^\s/]+/.test(v), 'PUBLIC_URL : adresse http(s)'), // liens de désinscription
+  SMTP_ALLOW_PRIVATE_HOSTS: z.enum(['true', 'false', '']).default('false'),
   LOGIN_RATE_LIMIT: z.coerce.number().int().positive().default(10),
 });
 
@@ -45,6 +48,8 @@ function load() {
     secretsKey: e.SECRETS_KEY,
     braveApiKey: e.BRAVE_SEARCH_API_KEY,
     userAgent: e.CRAWLER_USER_AGENT ?? 'OneAISalesIntelligence/1.0',
+    publicUrl: e.PUBLIC_URL,
+    smtpAllowPrivateHosts: e.SMTP_ALLOW_PRIVATE_HOSTS === 'true',
     outboundProxyUrl: e.OUTBOUND_PROXY_URL,
     accessTtlSeconds: 15 * 60,
     refreshTtlSeconds: 14 * 24 * 3600,

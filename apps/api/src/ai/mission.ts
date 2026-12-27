@@ -7,7 +7,7 @@ import { type Assessment, computeScore } from '../modules/scoring.js';
 import { assess, type Brief, enrichFromSite, extractOrganizations, type Found, planSearches } from './agents.js';
 import { LlmError, MissionError, PageError } from './errors.js';
 import { type Page, PageFetcher, siteOf } from './fetcher.js';
-import { Llm } from './llm.js';
+import { meteredLlm } from './metered.js';
 import { resolveLlm } from './providers.js';
 import { allowedResult, braveSearch, type SearchFn } from './search.js';
 
@@ -54,18 +54,7 @@ export async function runMission(deps: MissionDeps, tenantId: string, taskId: st
     const event = (agent: string, type: string, data: object = {}) => db.tenant(tenantId, (tx) =>
       tx.many('INSERT INTO ai_task_events (tenant_id, task_id, agent, type, data) VALUES ($1,$2,$3,$4,$5)', [tenantId, taskId, agent, type, JSON.stringify(data)]));
     const cancelled = async () => (await db.tenant(tenantId, (tx) => tx.one('SELECT status FROM ai_tasks WHERE id = $1', [taskId])))?.status === 'cancelled';
-    const llm = new Llm(ctx.llm, {
-      beforeCall: async () => {
-        const used = (await db.tenant(tenantId, (tx) => tx.one(
-          "SELECT coalesce(sum(input_tokens + output_tokens), 0)::float8 AS n FROM ai_runs WHERE created_at >= date_trunc('month', now())")))!.n;
-        if (used >= ctx.settings.monthlyTokenLimit) throw new LlmError('quota_exceeded', 'quota mensuel atteint', true);
-      },
-      record: async (r) => {
-        await db.tenant(tenantId, (tx) => tx.many(
-          'INSERT INTO ai_runs (tenant_id, task_id, agent, model, prompt_version, input_tokens, output_tokens, cost_usd, latency_ms, error_code) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',
-          [tenantId, taskId, r.agent, r.model, r.promptVersion, r.inputTokens, r.outputTokens, r.costUsd, r.latencyMs, r.errorCode]));
-      },
-    }, deps.llmRetryMs);
+    const llm = meteredLlm(db, tenantId, ctx.llm, { taskId }, deps.llmRetryMs);
     const b: Brief = { objective: task.objective, countries: input.countries, sectors: input.sectors, keywords: input.keywords, businessProfile: ctx.settings.businessProfile };
 
     const plan = async (): Promise<Partial<S>> => {
