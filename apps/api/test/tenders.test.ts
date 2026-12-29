@@ -192,7 +192,7 @@ test('horloge : règles dues lancées une fois, rappels d’échéance uniques',
   const soon = new Date(Date.now() + 5 * 864e5).toISOString().slice(0, 10);
   const id = (await call('POST', '/tenders', rep, { title: 'Bientôt clos', deadlineOn: soon })).body.id;
   const rule = (await call('POST', '/monitoring/rules', A, { name: 'Due', sourceIds: [sourceId] })).body.id;
-  const jobs: any[] = [], go = () => tick(db, async (j: any) => { if (j.tenantId === tenantA) jobs.push(j); });
+  const jobs: any[] = [], go = () => tick(db, async (j: any) => { if (j.tenantId === tenantA) jobs.push(j); }, async () => {});
   await go(); await go();
   expect(jobs).toEqual([{ tenantId: tenantA, ruleId: rule }]);
   const reminders = async () => (await call('GET', '/notifications?pageSize=100', rep)).body.items.filter((n: any) => n.type === 'tender_deadline' && n.data.tenderId === id);

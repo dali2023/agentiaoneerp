@@ -103,7 +103,7 @@ export function ProspectPage() {
               <Section title={t('contacts')}><Contacts items={p.contacts} /></Section>
               <Section title={t('history')}>
                 {write && <div className="mb-4 border-b border-stone-200 pb-4" key={formKey}><Form action={addActivity} submit={t('add')} onSubmit={(v) => addActivity.mutate({ ...v, prospectId: id })}><Select label={t('type')} name="type" options={l.options('a', ['note', 'call', 'meeting', 'email'])} /><Textarea label={t('activityText')} name="content" required /></Form></div>}
-                <Load query={activities}>{(d) => d.items.length ? <ol className="space-y-3">{d.items.map((a: any) => <li key={a.id} className="text-sm"><p className="text-xs text-stone-500">{t(`a_${a.type}` as Key)} · {dateTime(a.occurredAt)} · {a.userName}</p><p className="whitespace-pre-line">{a.type === 'stage_change' ? a.content.split(' → ').map((k: string) => { const s = l.stages.find((x) => x.key === k); return s ? l.stage(s) : k; }).join(' → ') : a.content}</p></li>)}</ol> : <p className="text-sm text-stone-500">{t('none')}</p>}</Load>
+                <Load query={activities}>{(d) => d.items.length ? <ol className="space-y-3">{d.items.map((a: any) => <li key={a.id} className="text-sm"><p className="text-xs text-stone-500">{t(`a_${a.type}` as Key)} · {dateTime(a.occurredAt)} · {a.userName}</p><p className="whitespace-pre-line [overflow-wrap:anywhere]">{a.type === 'stage_change' ? a.content.split(' → ').map((k: string) => { const s = l.stages.find((x) => x.key === k); return s ? l.stage(s) : k; }).join(' → ') : a.content}</p></li>)}</ol> : <p className="text-sm text-stone-500">{t('none')}</p>}</Load>
               </Section>
             </div>
           </div>

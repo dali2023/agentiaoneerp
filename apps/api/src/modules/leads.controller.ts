@@ -7,6 +7,7 @@ import { audit, Auth, CurrentAuth, DocBody, DocQuery, found, Id, like, optionalT
 import { normalizePhone } from '../common/normalize.js';
 import { Db, type Tx } from '../database/db.js';
 import { addEvent, CHANNELS, receiveLead, rescore, SIGNALS, signalsOf, type Points } from '../leads/leads.js';
+import { cancelMessages, stopSequence } from '../leads/sequences.js';
 import { emailField } from './auth.controller.js';
 import { insertCompany, insertContact } from './companies.controller.js';
 import { assignee, scope, visible } from './crm.controller.js';
@@ -23,7 +24,7 @@ const leadCreate = leadFields.extend({ channel, assignedTo: z.uuid().nullable().
 const leadPatch = leadFields.partial().extend({ channel: channel.optional(), assignedTo: z.uuid().nullable().optional(), checks: z.array(z.string().max(40)).max(20).optional() });
 const importBody = z.strictObject({ channel, rows: z.array(z.record(z.string(), z.unknown())).min(1).max(MAX_IMPORT) });
 const leadQuery = pageQuery.extend({ status: z.enum(['open', 'new', 'contacted', 'converted', 'disqualified']).optional(), channel: channel.optional(), assignedTo: z.union([z.uuid(), z.literal('none')]).optional() });
-const eventBody = z.strictObject({ type: z.enum(['note', 'call', 'meeting', 'no_answer', 'not_interested']), content: optionalText(5000) }).refine((e) => e.type !== 'note' || !!e.content, { path: ['content'], message: 'Écrivez la note' });
+const eventBody = z.strictObject({ type: z.enum(['note', 'call', 'meeting', 'no_answer', 'not_interested', 'replied']), content: optionalText(5000) }).refine((e) => e.type !== 'note' || !!e.content, { path: ['content'], message: 'Écrivez la note' });
 const convertBody = z.strictObject({ companyId: z.uuid().optional(), companyName: z.string().trim().min(2).max(255).optional(), confirmDuplicate: z.boolean().default(false), opportunityTitle: z.string().trim().min(2).max(255).nullable().optional() })
   .refine((b) => !!b.companyId || !!b.companyName, { path: ['companyName'], message: "Indiquez l'entreprise" });
 const disqualifyBody = z.strictObject({ reason: z.string().trim().min(2).max(500) });
@@ -128,6 +129,9 @@ export class LeadsController {
       return {
         ...l, ...s, assignedName: (await tx.one('SELECT full_name FROM users WHERE id = $1', [l.assignedTo]))?.fullName ?? null, formName: (await tx.one('SELECT name FROM lead_forms WHERE id = $1', [l.formId]))?.name ?? null,
         signals: (await signalsOf(tx, l)).signals,
+        optedOut: !!(l.email && await tx.one('SELECT 1 AS x FROM email_optouts WHERE email = lower($1)', [l.email])),
+        sequence: await tx.one(`SELECT e.status, e.step, e.next_at, e.stop_reason, s.name, s.is_active, jsonb_array_length(s.steps) AS steps, (SELECT m.id FROM messages m WHERE m.enrollment_id = e.id AND m.step = e.step) AS message_id
+          FROM lead_enrollments e JOIN lead_sequences s ON s.id = e.sequence_id WHERE e.lead_id = $1 ORDER BY e.started_at DESC LIMIT 1`, [id]) ?? null,
         events: await tx.many('SELECT e.id::text, e.type, e.content, e.created_at, u.full_name AS user_name FROM lead_events e LEFT JOIN users u ON u.id = e.created_by WHERE e.lead_id = $1 ORDER BY e.id DESC', [id]),
       };
     });
@@ -153,6 +157,7 @@ export class LeadsController {
       await openLead(tx, auth, id);
       await addEvent(tx, auth.tenantId, id, b.type, auth.userId, b.content);
       if (b.type !== 'note') await tx.many("UPDATE leads SET first_response_at = coalesce(first_response_at, now()), status = 'contacted' WHERE id = $1", [id]);
+      if (['call', 'meeting', 'replied', 'not_interested'].includes(b.type)) await stopSequence(tx, auth.tenantId, id, b.type, auth.userId);
       await rescore(tx, id);
       return { id };
     });
@@ -173,13 +178,15 @@ export class LeadsController {
       const owner = l.assignedTo ?? auth.userId;
       const existing = await tx.one('SELECT id, needs FROM prospects WHERE company_id = $1 FOR UPDATE', [companyId]);
       const prospectId = existing?.id ?? (await tx.one("INSERT INTO prospects (tenant_id, company_id, status, needs, assigned_to) VALUES ($1,$2,'qualified',$3,$4) RETURNING id", [auth.tenantId, companyId, l.message, owner])).id;
-      const notes = (await tx.many("SELECT type, content, created_at FROM lead_events WHERE lead_id = $1 AND type IN ('resubmitted','note','call','meeting','no_answer') ORDER BY id", [id]));
+      const notes = (await tx.many("SELECT type, content, created_at FROM lead_events WHERE lead_id = $1 AND type IN ('resubmitted','note','call','meeting','no_answer','email','replied') ORDER BY id", [id]));
       const history = [l.message, ...notes.map((n) => `${n.createdAt.toISOString().slice(0, 10)} (${n.type}) ${n.content ?? ''}`.trim())].filter(Boolean).join('\n');
       if (history) await tx.many("INSERT INTO activities (tenant_id, prospect_id, type, content, created_by) VALUES ($1,$2,'note',$3,$4)", [auth.tenantId, prospectId, `Lead ${l.fullName}\n${history}`.slice(0, 10_000), auth.userId]);
       let opportunityId: string | null = null;
       if (b.opportunityTitle) opportunityId = (await tx.one(
         `INSERT INTO opportunities (tenant_id, prospect_id, title, stage_id, probability, assigned_to) SELECT $1,$2,$3,id,probability,$4 FROM pipeline_stages WHERE kind = 'open' ORDER BY (key = 'qualified') DESC, position LIMIT 1 RETURNING id`,
         [auth.tenantId, prospectId, b.opportunityTitle, owner])).id;
+      await stopSequence(tx, auth.tenantId, id, 'converted', auth.userId);
+      await cancelMessages(tx, id);
       await tx.many("UPDATE leads SET status = 'converted', prospect_id = $2, closed_at = now(), updated_at = now() WHERE id = $1", [id, prospectId]);
       await addEvent(tx, auth.tenantId, id, 'converted', auth.userId);
       await audit(tx, auth, 'lead.convert', 'lead', id, { companyId, contactId, prospectId, opportunityId, existingProspect: !!existing });
@@ -191,6 +198,8 @@ export class LeadsController {
   disqualify(@CurrentAuth() auth: Auth, @Id() id: string, @ZBody(disqualifyBody) b: z.infer<typeof disqualifyBody>) {
     return this.db.tenant(auth.tenantId, async (tx) => {
       await openLead(tx, auth, id);
+      await stopSequence(tx, auth.tenantId, id, 'disqualified', auth.userId);
+      await cancelMessages(tx, id);
       await tx.many("UPDATE leads SET status = 'disqualified', disqualify_reason = $2, closed_at = now(), updated_at = now() WHERE id = $1", [id, b.reason]);
       await addEvent(tx, auth.tenantId, id, 'disqualified', auth.userId, b.reason);
       await audit(tx, auth, 'lead.disqualify', 'lead', id, { reason: b.reason });
@@ -215,7 +224,14 @@ export class LeadsController {
   @Delete(':id') @HttpCode(204) @Require('leads:manage')
   remove(@CurrentAuth() auth: Auth, @Id() id: string) {
     return this.db.tenant(auth.tenantId, async (tx) => {
-      found(await tx.one('DELETE FROM leads WHERE id = $1 RETURNING id', [id]));
+      found(await tx.one('SELECT id FROM leads WHERE id = $1 FOR UPDATE', [id]));
+      await cancelMessages(tx, id);
+      if (await tx.one("SELECT 1 AS x FROM messages WHERE lead_id = $1 AND status = 'sending'", [id])) throw new ConflictException('Un email est en cours d’envoi à ce lead : réessayez dans un instant');
+      // Les approbations ne s'effacent pas : on garde qui a approuvé et l'empreinte, sans aucune donnée de la personne.
+      await tx.many("UPDATE approvals SET snapshot = '{}', note = NULL WHERE message_id IN (SELECT id FROM messages WHERE lead_id = $1)", [id]);
+      await tx.many("UPDATE messages SET subject = '', body = '', instructions = NULL, rationale = NULL, facts = '[]', used_facts = '{}', error_detail = NULL, updated_at = now() WHERE lead_id = $1", [id]);
+      await tx.many("DELETE FROM notifications WHERE data->>'messageId' IN (SELECT id::text FROM messages WHERE lead_id = $1)", [id]);
+      await tx.one('DELETE FROM leads WHERE id = $1 RETURNING id', [id]);
       await tx.many("DELETE FROM notifications WHERE data->>'leadId' = $1", [id]);
       await audit(tx, auth, 'lead.delete', 'lead', id);
     });

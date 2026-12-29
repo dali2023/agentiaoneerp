@@ -7,6 +7,7 @@ import { meteredLlm } from '../ai/metered.js';
 import { resolveLlm } from '../ai/providers.js';
 import type { Db, Tx } from '../database/db.js';
 import { notify } from '../common/notify.js';
+import { runSequences } from '../leads/sequences.js';
 import { remindLateLeads, usersWith } from '../leads/leads.js';
 import { explainScore } from '../modules/scoring.js';
 import { assessFit, chunkPages, extractRequirements, MAX_CHUNKS, MAX_REQUIREMENTS, pickNotices, readNotice, type Requirement, requirementKey, type SourcePage, TENDER_CRITERIA, TENDER_WEIGHTS } from './agents.js';
@@ -233,8 +234,8 @@ async function readDocuments(db: Db, fetcher: PageFetcher, tenantId: string, ten
 /* ---------- Horloge ---------- */
 
 const REMINDERS = [7, 2];
-/** Toutes les cinq minutes : surveillances dues, échéances proches et leads sans réponse, organisation par organisation. */
-export async function tick(db: Db, watch: (job: WatchJob) => Promise<void>) {
+/** Toutes les cinq minutes : surveillances dues, échéances proches, leads sans réponse et relances, organisation par organisation. */
+export async function tick(db: Db, watch: (job: WatchJob) => Promise<void>, draft: (job: { tenantId: string; messageId: string }) => Promise<void>) {
   const tenants = await db.global((tx) => tx.many("SELECT id FROM platform_list_tenants() WHERE status = 'active'"));
   for (const { id: tenantId } of tenants) {
     try {
@@ -250,6 +251,7 @@ export async function tick(db: Db, watch: (job: WatchJob) => Promise<void>) {
         await remindLateLeads(tx, tenantId);
         return tx.many("UPDATE monitoring_rules SET status = 'queued', status_at = now(), next_run_at = now() + make_interval(hours => frequency_hours) WHERE is_active AND status = 'idle' AND next_run_at <= now() RETURNING id");
       });
+      await runSequences(db, tenantId, draft);
       for (const r of due) try { await watch({ tenantId, ruleId: r.id }); } catch (e) { report('watch_enqueue', r.id, e); await releaseRule(db, tenantId, r.id, 'queue_unavailable'); }
     } catch (e) { report('tick', tenantId, e); }
   }

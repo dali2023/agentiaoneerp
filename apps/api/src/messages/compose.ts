@@ -2,6 +2,7 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { UnprocessableEntityException } from '@nestjs/common';
 import { fold } from '../ai/grounding.js';
 import { config } from '../common/config.js';
+import { type Auth, audit } from '../common/http.js';
 import type { Tx } from '../database/db.js';
 
 export type BlockCode = 'email_not_configured' | 'no_recipient' | 'opted_out' | 'empty_content' | 'placeholder_left';
@@ -30,11 +31,30 @@ const FOOTER = {
   en: (u: string | null) => (u ? `To stop receiving our emails: ${u}` : 'To stop receiving our emails, reply STOP.'),
 };
 
+/** Destinataire : contact d'un prospect, ou lead pas encore converti. */
+export async function recipientOf(tx: Tx, m: any): Promise<any> {
+  if (m.contactId) return tx.one('SELECT k.*, EXISTS (SELECT 1 FROM email_optouts o WHERE o.email = lower(k.email)) AS opted_out FROM contacts k WHERE k.id = $1', [m.contactId]);
+  const l = await tx.one('SELECT id, full_name, job_title, email, consent_at, EXISTS (SELECT 1 FROM email_optouts o WHERE o.email = lower(l.email)) AS opted_out FROM leads l WHERE id = $1', [m.leadId]);
+  return l ? { ...l, fullName: l.fullName.replace(/\s+/g, ' '), verificationStatus: 'unverified', sourceUrl: null } : { fullName: '', email: null };
+}
+export const supersede = (tx: Tx, messageId: string) => tx.many("UPDATE approvals SET status = 'superseded' WHERE message_id = $1 AND status IN ('pending','approved')", [messageId]);
+
+/** Demande d'approbation sur le contenu exact. Le message doit être verrouillé et modifiable. */
+export async function submitMessage(tx: Tx, m: any, by: Pick<Auth, 'tenantId' | 'requestId'> & { userId: string | null }) {
+  const { snapshot, hash, contact } = await buildSnapshot(tx, m);
+  const { risk, reasons } = await assessRisk(tx, m, contact);
+  const a = await tx.one('INSERT INTO approvals (tenant_id, message_id, snapshot, content_hash, risk, risk_reasons, requested_by) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *',
+    [m.tenantId, m.id, JSON.stringify(snapshot), hash, risk, reasons, by.userId ?? m.createdBy]);
+  await tx.many("UPDATE messages SET status = 'pending', error_code = NULL, error_detail = NULL, updated_at = now() WHERE id = $1", [m.id]);
+  await audit(tx, by, 'message.submit', 'message', m.id, { approvalId: a.id, contentHash: hash, risk });
+  return a;
+}
+
 /** Reconstruit exactement ce qui partirait maintenant. Utilisé à la soumission, à l'approbation et juste avant l'envoi. */
 export async function buildSnapshot(tx: Tx, m: any): Promise<{ snapshot: Snapshot; hash: string; settings: any; contact: any }> {
   const s = await tx.one('SELECT * FROM email_settings');
   if (!s.host || !s.port || !s.fromEmail || !s.fromName || !s.signature) throw new BlockedError('email_not_configured');
-  const contact = await tx.one('SELECT k.*, EXISTS (SELECT 1 FROM email_optouts o WHERE o.email = lower(k.email)) AS opted_out FROM contacts k WHERE k.id = $1', [m.contactId]);
+  const contact = await recipientOf(tx, m);
   if (!contact.email) throw new BlockedError('no_recipient');
   if (contact.optedOut) throw new BlockedError('opted_out');
   if (!m.subject.trim() || !m.body.trim()) throw new BlockedError('empty_content');
@@ -68,7 +88,7 @@ export async function assessRisk(tx: Tx, m: any, contact: any): Promise<{ risk: 
   if (COMMITMENT.test(text)) reasons.push('commitment');
   if (m.aiGenerated && unsupported(text, m.facts).length) reasons.push('unsupported_facts');
   const high = reasons.length > 0;
-  if (contact.verificationStatus !== 'confirmed') reasons.push('unverified_recipient');
-  if (!await tx.one("SELECT 1 AS x FROM messages WHERE contact_id = $1 AND status = 'sent' LIMIT 1", [contact.id])) reasons.push('first_contact');
+  if (m.leadId) { if (!contact.consentAt) reasons.push('no_consent'); } else if (contact.verificationStatus !== 'confirmed') reasons.push('unverified_recipient');
+  if (!await tx.one("SELECT 1 AS x FROM messages WHERE (contact_id = $1 OR lead_id = $1) AND status = 'sent' LIMIT 1", [contact.id])) reasons.push('first_contact');
   return { risk: high ? 'high' : reasons.length ? 'medium' : 'low', reasons };
 }

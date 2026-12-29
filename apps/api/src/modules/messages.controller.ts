@@ -11,23 +11,24 @@ import { config } from '../common/config.js';
 import { audit, Auth, CurrentAuth, DocBody, DocQuery, found, Id, optionalText, pageQuery, paginate, Public, Require, Where, ZBody, ZQuery } from '../common/http.js';
 import { encryptSecret } from '../common/secrets.js';
 import { Db, type Tx } from '../database/db.js';
-import { assessRisk, BlockedError, buildSnapshot, readUnsubscribeToken, unsupported } from '../messages/compose.js';
+import { BlockedError, buildSnapshot, readUnsubscribeToken, recipientOf, submitMessage, supersede, unsupported } from '../messages/compose.js';
 import { recordSent, smtpConfig, smtpContext } from '../messages/jobs.js';
+import { stopSequence } from '../leads/sequences.js';
 import { ALLOWED_PORTS, MailError, sendMail } from '../messages/smtp.js';
 import { emailField } from './auth.controller.js';
 import { scope, visible } from './crm.controller.js';
 
-const STATUSES = ['drafting', 'draft', 'pending', 'approved', 'sending', 'sent', 'failed', 'uncertain', 'rejected'] as const;
+const STATUSES = ['drafting', 'draft', 'pending', 'approved', 'sending', 'sent', 'failed', 'uncertain', 'rejected', 'cancelled'] as const;
 /** Modifiables ; une modification annule toute approbation en cours. */
 const EDITABLE = ['draft', 'pending', 'approved', 'failed', 'rejected'];
 const language = z.enum(['fr', 'ar', 'en']);
 const subject = z.string().trim().max(200).regex(/^[^\r\n]*$/, 'Une seule ligne'), body = z.string().trim().max(10_000);
 const messageCreate = z.strictObject({
-  prospectId: z.uuid(), contactId: z.uuid(), kind: z.enum(['prospecting', 'follow_up']).default('prospecting'), language: language.default('fr'),
+  prospectId: z.uuid().optional(), contactId: z.uuid().optional(), leadId: z.uuid().optional(), kind: z.enum(['prospecting', 'follow_up']).default('prospecting'), language: language.default('fr'),
   useAi: z.boolean().default(false), instructions: optionalText(2000), subject: subject.default(''), body: body.default(''),
-});
+}).refine((m) => (m.leadId ? !m.prospectId && !m.contactId : !!m.prospectId && !!m.contactId), 'Indiquez un lead, ou un prospect et son contact');
 const messagePatch = z.strictObject({ contactId: z.uuid().optional(), subject: subject.optional(), body: body.optional() });
-const messageQuery = pageQuery.extend({ status: z.enum([...STATUSES, 'to_review', 'outgoing']).optional(), prospectId: z.uuid().optional() });
+const messageQuery = pageQuery.extend({ status: z.enum([...STATUSES, 'to_review', 'outgoing']).optional(), prospectId: z.uuid().optional(), leadId: z.uuid().optional() });
 const batchBody = z.strictObject({ prospectIds: z.array(z.uuid()).min(1).max(20), language: language.default('fr'), instructions: optionalText(2000) });
 const resolveBody = z.strictObject({ outcome: z.enum(['sent', 'not_sent']) });
 const approvalQuery = pageQuery.extend({ status: z.enum(['pending', 'decided']).default('pending') });
@@ -40,15 +41,18 @@ const settingsBody = z.strictObject({
   dailyLimit: z.number().int().min(0).max(2000), followUpDays: z.number().int().min(1).max(365), requireSecondPerson: z.boolean(),
 });
 
-const FROM = 'messages m JOIN prospects p ON p.id = m.prospect_id JOIN companies c ON c.id = p.company_id JOIN contacts k ON k.id = m.contact_id LEFT JOIN users u ON u.id = m.created_by';
+const PEOPLE = 'LEFT JOIN prospects p ON p.id = m.prospect_id LEFT JOIN companies c ON c.id = p.company_id LEFT JOIN contacts k ON k.id = m.contact_id LEFT JOIN leads l ON l.id = m.lead_id';
+const FROM = `messages m ${PEOPLE} LEFT JOIN users u ON u.id = m.created_by`;
+const OWNER = 'coalesce(p.assigned_to, l.assigned_to)', COMPANY = 'coalesce(c.name, l.company_name, l.full_name) AS company_name';
+/** Un message sans prospect ni lead est celui d'un lead effacé : il ne reste que sa trace d'approbation. */
+const kept = () => new Where().add('num_nonnulls(m.prospect_id, m.lead_id) = 1');
 
 /** Message du périmètre visible, verrouillé si demandé. Toujours verrouillé avant ses approbations. */
 async function message(tx: Tx, auth: Auth, id: string, lock = false) {
-  const where = scope(new Where().add('m.id = ?', id), auth, 'p.assigned_to');
-  return found(await tx.one(`SELECT m.* FROM messages m JOIN prospects p ON p.id = m.prospect_id ${where.sql} ${lock ? 'FOR UPDATE OF m' : ''}`, where.params));
+  const where = scope(kept().add('m.id = ?', id), auth, OWNER);
+  return found(await tx.one(`SELECT m.* FROM messages m ${PEOPLE} ${where.sql} ${lock ? 'FOR UPDATE OF m' : ''}`, where.params));
 }
 const conflict = (code: string, message: string) => new ConflictException({ code, message });
-const supersede = (tx: Tx, messageId: string) => tx.many("UPDATE approvals SET status = 'superseded' WHERE message_id = $1 AND status IN ('pending','approved')", [messageId]);
 
 async function checkContact(tx: Tx, prospectId: string, contactId: string) {
   if (!await tx.one('SELECT 1 AS x FROM contacts k JOIN prospects p ON p.company_id = k.company_id WHERE k.id = $1 AND p.id = $2', [contactId, prospectId])) {
@@ -62,13 +66,14 @@ export class MessagesController {
 
   @Get() @Require('crm:read') @DocQuery(messageQuery)
   list(@CurrentAuth() auth: Auth, @ZQuery(messageQuery) q: z.infer<typeof messageQuery>) {
-    const where = scope(new Where(), auth, 'p.assigned_to');
+    const where = scope(kept(), auth, OWNER);
     if (q.status === 'to_review') where.add("m.status IN ('drafting','draft','failed','uncertain','rejected')");
     else if (q.status === 'outgoing') where.add("m.status IN ('approved','sending','sent')");
     else if (q.status) where.add('m.status = ?', q.status);
-    if (q.prospectId) where.add('m.prospect_id = ?', q.prospectId);
+    if (q.prospectId) where.add('(m.prospect_id = ? OR l.prospect_id = ?)', q.prospectId, q.prospectId); // avec les emails échangés avant la conversion
+    if (q.leadId) where.add('m.lead_id = ?', q.leadId);
     return this.db.tenant(auth.tenantId, (tx) => paginate(tx, {
-      select: 'm.id, m.prospect_id, m.kind, m.language, m.subject, m.status, m.error_code, m.ai_generated, m.sent_at, m.updated_at, c.name AS company_name, k.full_name AS contact_name, u.full_name AS created_name',
+      select: `m.id, m.prospect_id, m.lead_id, m.kind, m.language, m.subject, m.status, m.error_code, m.ai_generated, m.sent_at, m.updated_at, ${COMPANY}, coalesce(k.full_name, l.full_name) AS contact_name, u.full_name AS created_name`,
       from: FROM, where, orderBy: 'm.updated_at DESC, m.id', ...q,
     }));
   }
@@ -81,8 +86,8 @@ export class MessagesController {
       try { preview = (await buildSnapshot(tx, m)).snapshot; } catch (e) { if (e instanceof BlockedError) blocked = e.block; else throw e; }
       return {
         ...m, preview, blocked, unsupported: m.aiGenerated ? unsupported(`${m.subject}\n${m.body}`, m.facts) : [],
-        companyName: (await tx.one('SELECT c.name FROM prospects p JOIN companies c ON c.id = p.company_id WHERE p.id = $1', [m.prospectId])).name,
-        contact: await tx.one('SELECT id, full_name, job_title, email, verification_status, source_url FROM contacts WHERE id = $1', [m.contactId]),
+        companyName: (await tx.one(`SELECT ${COMPANY} FROM messages m ${PEOPLE} WHERE m.id = $1`, [id])).companyName,
+        contact: await recipientOf(tx, m),
         approvals: await tx.many(
           `SELECT a.*, r.full_name AS requested_name, d.full_name AS decided_name FROM approvals a JOIN users r ON r.id = a.requested_by LEFT JOIN users d ON d.id = a.decided_by
            WHERE a.message_id = $1 ORDER BY a.created_at DESC`, [id]),
@@ -94,8 +99,13 @@ export class MessagesController {
   async create(@CurrentAuth() auth: Auth, @ZBody(messageCreate) b: z.infer<typeof messageCreate>) {
     if (b.useAi) await this.checkAi(auth);
     const m = await this.db.tenant(auth.tenantId, async (tx) => {
-      await visible(tx, auth, 'prospects', b.prospectId);
-      await checkContact(tx, b.prospectId, b.contactId);
+      if (b.leadId) {
+        const l = await visible(tx, auth, 'leads', b.leadId, true);
+        if (!['new', 'contacted'].includes(l.status)) throw conflict('lead_closed', 'Ce lead est déjà clos');
+      } else {
+        await visible(tx, auth, 'prospects', b.prospectId!);
+        await checkContact(tx, b.prospectId!, b.contactId!);
+      }
       return this.insert(tx, auth, b);
     });
     if (b.useAi) await this.enqueueDraft(auth, m.id);
@@ -131,6 +141,7 @@ export class MessagesController {
     return this.db.tenant(auth.tenantId, async (tx) => {
       const m = await message(tx, auth, id, true);
       if (!EDITABLE.includes(m.status)) throw conflict('not_editable', 'Ce message ne peut plus être modifié');
+      if (b.contactId && m.leadId) throw new UnprocessableEntityException({ code: 'wrong_contact', message: 'Ce message s’adresse à un lead' });
       if (b.contactId) await checkContact(tx, m.prospectId, b.contactId);
       await supersede(tx, id);
       const r = await tx.one(
@@ -146,6 +157,7 @@ export class MessagesController {
     return this.db.tenant(auth.tenantId, async (tx) => {
       const m = await message(tx, auth, id, true);
       if (m.status !== 'draft' || await tx.one('SELECT 1 AS x FROM approvals WHERE message_id = $1 LIMIT 1', [id])) throw conflict('not_deletable', 'Un message déjà soumis est conservé dans l’historique');
+      if (m.enrollmentId) throw conflict('sequence_message', 'Cet email fait partie d’une relance : arrêtez la relance depuis la fiche du lead');
       await tx.many('DELETE FROM messages WHERE id = $1', [id]);
       await audit(tx, auth, 'message.delete', 'message', id);
     });
@@ -156,13 +168,7 @@ export class MessagesController {
     return this.db.tenant(auth.tenantId, async (tx) => {
       const m = await message(tx, auth, id, true);
       if (!['draft', 'failed', 'rejected'].includes(m.status)) throw conflict('not_submittable', 'Ce message n’est pas un brouillon');
-      const { snapshot, hash, contact } = await buildSnapshot(tx, m);
-      const { risk, reasons } = await assessRisk(tx, m, contact);
-      const a = await tx.one('INSERT INTO approvals (tenant_id, message_id, snapshot, content_hash, risk, risk_reasons, requested_by) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *',
-        [auth.tenantId, id, JSON.stringify(snapshot), hash, risk, reasons, auth.userId]);
-      await tx.many("UPDATE messages SET status = 'pending', error_code = NULL, error_detail = NULL, updated_at = now() WHERE id = $1", [id]);
-      await audit(tx, auth, 'message.submit', 'message', id, { approvalId: a.id, contentHash: hash, risk });
-      return a;
+      return submitMessage(tx, m, auth);
     });
   }
 
@@ -197,9 +203,9 @@ export class MessagesController {
 
   private async insert(tx: Tx, auth: Auth, b: z.infer<typeof messageCreate>) {
     const m = await tx.one(
-      'INSERT INTO messages (tenant_id, prospect_id, contact_id, kind, language, instructions, subject, body, status, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *',
-      [auth.tenantId, b.prospectId, b.contactId, b.kind, b.language, b.instructions, b.subject, b.body, b.useAi ? 'drafting' : 'draft', auth.userId]);
-    await audit(tx, auth, 'message.create', 'message', m.id, { prospectId: b.prospectId, kind: b.kind, useAi: b.useAi });
+      'INSERT INTO messages (tenant_id, prospect_id, contact_id, kind, language, instructions, subject, body, status, created_by, lead_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *',
+      [auth.tenantId, b.prospectId, b.contactId, b.kind, b.language, b.instructions, b.subject, b.body, b.useAi ? 'drafting' : 'draft', auth.userId, b.leadId]);
+    await audit(tx, auth, 'message.create', 'message', m.id, { prospectId: b.prospectId, leadId: b.leadId, kind: b.kind, useAi: b.useAi });
     return m;
   }
   private async checkAi(auth: Auth) {
@@ -220,11 +226,11 @@ export class ApprovalsController {
 
   @Get() @Require('messages:approve') @DocQuery(approvalQuery)
   list(@CurrentAuth() auth: Auth, @ZQuery(approvalQuery) q: z.infer<typeof approvalQuery>) {
-    const where = scope(new Where(), auth, 'p.assigned_to');
+    const where = scope(kept(), auth, OWNER);
     where.add(q.status === 'pending' ? "a.status = 'pending'" : 'a.decided_at IS NOT NULL');
     return this.db.tenant(auth.tenantId, (tx) => paginate(tx, {
-      select: `a.*, m.status AS message_status, m.kind, m.ai_generated, m.rationale, m.facts, m.used_facts, m.prospect_id, c.name AS company_name, k.job_title, r.full_name AS requested_name, d.full_name AS decided_name`,
-      from: 'approvals a JOIN messages m ON m.id = a.message_id JOIN prospects p ON p.id = m.prospect_id JOIN companies c ON c.id = p.company_id JOIN contacts k ON k.id = m.contact_id JOIN users r ON r.id = a.requested_by LEFT JOIN users d ON d.id = a.decided_by',
+      select: `a.*, m.status AS message_status, m.kind, m.ai_generated, m.rationale, m.facts, m.used_facts, m.prospect_id, m.lead_id, ${COMPANY}, coalesce(k.job_title, l.job_title) AS job_title, r.full_name AS requested_name, d.full_name AS decided_name`,
+      from: `approvals a JOIN messages m ON m.id = a.message_id ${PEOPLE} JOIN users r ON r.id = a.requested_by LEFT JOIN users d ON d.id = a.decided_by`,
       where, orderBy: q.status === 'pending' ? 'a.created_at, a.id' : 'a.decided_at DESC, a.id', ...q,
     }));
   }
@@ -327,6 +333,27 @@ export class EmailSettingsController {
     }
   }
 
+  @Post('leads/:id/opt-out') @HttpCode(200) @Require('crm:write')
+  leadOptOut(@CurrentAuth() auth: Auth, @Id() id: string) {
+    return this.db.tenant(auth.tenantId, async (tx) => {
+      const l = await visible(tx, auth, 'leads', id, true);
+      if (!l.email) throw new BlockedError('no_recipient');
+      await tx.many("INSERT INTO email_optouts (tenant_id, email, source) VALUES ($1, lower($2), 'user') ON CONFLICT DO NOTHING", [auth.tenantId, l.email]);
+      await stopSequence(tx, auth.tenantId, id, 'opted_out', auth.userId);
+      await audit(tx, auth, 'lead.opt_out', 'lead', id);
+      return { optedOut: true };
+    });
+  }
+
+  @Delete('leads/:id/opt-out') @HttpCode(204) @Require('messages:manage')
+  leadOptIn(@CurrentAuth() auth: Auth, @Id() id: string) {
+    return this.db.tenant(auth.tenantId, async (tx) => {
+      const l = await visible(tx, auth, 'leads', id);
+      if (!await tx.one("DELETE FROM email_optouts WHERE email = lower($1) AND source = 'user' RETURNING email", [l.email])) throw conflict('opt_out_by_recipient', 'Cette personne s’est désinscrite elle-même');
+      await audit(tx, auth, 'lead.opt_in', 'lead', id);
+    });
+  }
+
   @Post('contacts/:id/opt-out') @HttpCode(200) @Require('companies:write')
   optOut(@CurrentAuth() auth: Auth, @Id() id: string) {
     return this.db.tenant(auth.tenantId, async (tx) => {
@@ -400,6 +427,7 @@ export class UnsubscribeController {
     const t = found(readUnsubscribeToken(token));
     const m = found(await this.db.tenant(t.tenantId, (tx) => tx.one(
       "SELECT m.language, a.snapshot->'to'->>'address' AS address FROM messages m JOIN approvals a ON a.message_id = m.id WHERE m.id = $1 AND a.decided_at IS NOT NULL ORDER BY a.decided_at DESC LIMIT 1", [t.messageId])));
+    found(m.address); // vide si le lead a été effacé depuis
     return { ...t, m };
   }
   private page(res: Response, lang: string, content: string) {

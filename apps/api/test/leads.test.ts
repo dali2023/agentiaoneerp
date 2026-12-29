@@ -129,7 +129,7 @@ test('écarter, rouvrir, effacer ; réglages réservés et score recalculé', as
 test('rappel unique des leads sans réponse, et mesures par canal et par commercial', async () => {
   const id = (await lead({ fullName: 'Oublié' }, r2)).body.id;
   await owner.query("UPDATE leads SET created_at = now() - interval '2 days' WHERE id = $1", [id]);
-  await tick(db, async () => {}); await tick(db, async () => {});
+  await tick(db, async () => {}, async () => {}); await tick(db, async () => {}, async () => {});
   expect((await call('GET', '/notifications?pageSize=100', r2)).body.items.filter((n: any) => n.type === 'lead_late')).toHaveLength(1);
   const st = (await call('GET', '/leads/stats', A)).body;
   expect(st.byChannel.reduce((s: number, c: any) => s + c.total, 0)).toBe(st.total.total); expect(st.total.converted).toBe(2);

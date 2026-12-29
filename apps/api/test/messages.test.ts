@@ -7,6 +7,8 @@ import { JobQueue, startWorker } from '../dist/ai/queue.js';
 import { createApp } from '../dist/app.js';
 import { Db } from '../dist/database/db.js';
 import { runSend } from '../dist/messages/jobs.js';
+import { fillTemplate, unknownVariables } from '../dist/leads/sequences.js';
+import { tick } from '../dist/tenders/jobs.js';
 import { provisionTenant } from '../dist/modules/provision.js';
 
 // File et modèle propres à ce fichier : les autres tests tournent en parallèle.
@@ -291,4 +293,127 @@ test('relances : prospects en retard, préparés par lot sans envoi, périmètre
   expect((await list(rep)).map((x: any) => x.id)).not.toContain(due.p.id);
   expect(mails).toHaveLength(0);
   expect((await call('GET', `/messages/${r.body.created[0]}`, other)).status).toBe(404);
+});
+
+// ---- Relances des leads ----
+const T = (delayDays: number, o: object = {}) => ({ delayDays, mode: 'template', subject: 'Votre projet, {{nom}}', body: `Bonjour {{nom}},\n\nOù en est le projet de {{entreprise}} ? Étape ${delayDays}.\n\n{{responsable}}`, ...o });
+const sequence = async (o: object = {}) => { const r = await call('POST', '/lead-sequences', admin, { name: 'Relance simple', language: 'fr', steps: [T(0), T(3)], ...o }); expect(r.status, JSON.stringify(r.body)).toBe(201); return r.body; };
+const newLead = async (o: object = {}, token = rep) => (await call('POST', '/leads', token, { fullName: 'Nadia Fictive', companyName: 'Atelier Fictif', email: `nadia${++seq}@client.example`, channel: 'trade_show', message: 'Nous cherchons un ERP pour 3 ateliers, tél 71 555 666', ...o })).body.id as string;
+const enrolled = (s: any, ...leadIds: string[]) => call('POST', `/lead-sequences/${s.id}/enroll`, rep, { leadIds });
+const clock = () => tick(db, async () => {}, (j: any) => app.get(JobQueue).draft(j));
+const mailsOf = async (leadId: string) => (await call('GET', `/messages?leadId=${leadId}`, rep)).body.items;
+const pending = async (leadId: string) => (await call('GET', '/approvals?pageSize=100', approver)).body.items.find((a: any) => a.leadId === leadId);
+const leadOf = async (id: string) => (await call('GET', `/leads/${id}`, rep)).body;
+const elapse = (leadId: string) => owner.query("UPDATE lead_enrollments SET next_at = now() - interval '1 minute' WHERE lead_id = $1 AND next_at IS NOT NULL", [leadId]);
+
+test('relances : chaque étape attend une approbation, puis le délai part de l’envoi réel', async () => {
+  const s = await sequence(), id = await newLead();
+  expect((await enrolled(s, id)).body).toEqual({ started: [id], skipped: [] });
+  expect((await enrolled(s, id)).body.skipped).toEqual([{ leadId: id, reason: 'already_active' }]);
+  await Promise.all([clock(), clock()]); await clock(); // horloges simultanées : un seul email
+  let list = await mailsOf(id);
+  expect(list).toHaveLength(1); expect(list[0]).toMatchObject({ status: 'pending', subject: 'Votre projet, Nadia Fictive', companyName: 'Atelier Fictif', contactName: 'Nadia Fictive' });
+  expect(mails).toHaveLength(0);
+  const a = await pending(id);
+  expect(a.snapshot.text).toContain('Où en est le projet de Atelier Fictif ? Étape 0.\n\nrep@x.example'); expect(a.riskReasons).toEqual(['no_consent', 'first_contact']);
+  expect((await call('GET', '/notifications', approver)).body.items.map((n: any) => n.type)).toContain('approvals');
+  expect((await decide(a)).status).toBe(200); await until(list[0].id, 'sent');
+  const l = await leadOf(id);
+  expect(l).toMatchObject({ status: 'contacted', sequence: { status: 'active', step: 1, steps: 2 } }); expect(l.firstResponseAt).toBeTruthy(); expect(l.events[0].type).toBe('email');
+  const days = (Date.parse(l.sequence.nextAt) - Date.now()) / 864e5; expect(days).toBeGreaterThan(2.9); expect(days).toBeLessThan(3.1);
+  await clock(); expect(await mailsOf(id)).toHaveLength(1);
+  await elapse(id); await clock();
+  const b = await pending(id); expect((await decide(b)).status).toBe(200); await until(b.messageId, 'sent');
+  expect((await leadOf(id)).sequence).toMatchObject({ status: 'finished', nextAt: null });
+  await call('POST', `/leads/${id}/events`, rep, { type: 'replied', content: 'Intéressée' });
+  const r = (await call('GET', '/lead-sequences', rep)).body.items.find((x: any) => x.id === s.id);
+  expect(r).toMatchObject({ started: 1, running: 0, replied: 1, stepResults: [{ sent: 1, replied: 0 }, { sent: 1, replied: 1 }] });
+  expect(mails).toHaveLength(2);
+});
+
+test('relances : tout s’arrête quand la personne se manifeste, et un email déjà approuvé ne part plus', async () => {
+  const s = await sequence();
+  const cases: [string, (id: string) => Promise<any>][] = [
+    ['replied', (id) => call('POST', `/leads/${id}/events`, rep, { type: 'replied' })],
+    ['disqualified', (id) => call('POST', `/leads/${id}/disqualify`, rep, { reason: 'Hors cible' })],
+    ['person', (id) => call('POST', `/leads/${id}/stop-sequence`, rep)],
+    ['opted_out', (id) => call('POST', `/leads/${id}/opt-out`, rep)],
+    ['resubmitted', async (id) => call('POST', '/leads', rep, { fullName: 'Nadia', email: (await leadOf(id)).email, channel: 'phone' })]];
+  for (const [reason, act] of cases) {
+    const id = await newLead(); await enrolled(s, id); await clock();
+    const a = await pending(id); expect(a, reason).toBeTruthy();
+    const r = await act(id); expect(r.status, JSON.stringify(r.body)).toBeLessThan(300);
+    expect((await leadOf(id)).sequence).toMatchObject({ status: 'stopped', stopReason: reason });
+    expect((await mailsOf(id))[0].status).toBe('cancelled'); expect((await decide(a)).status).toBe(409);
+    expect((await call('PATCH', `/messages/${a.messageId}`, rep, { subject: 'x' })).status).toBe(409);
+  }
+  // Approuvé mais pas encore parti : l'arrêt l'emporte.
+  const id = await newLead(); await enrolled(s, id); await clock(); const a = await pending(id);
+  await owner.query("UPDATE messages SET status = 'approved' WHERE id = $1", [a.messageId]); await owner.query("UPDATE approvals SET status = 'approved', decided_by = requested_by, decided_at = now() WHERE id = $1", [a.id]);
+  await call('POST', `/leads/${id}/stop-sequence`, rep);
+  await runSend({ db }, { data: { tenantId: tenant, messageId: a.messageId, approvalId: a.id }, attemptsMade: 0, opts: { attempts: 1 } } as any);
+  expect(mails).toHaveLength(0);
+});
+
+test('relances : champ manquant à compléter, désinscription, reprise après pause', async () => {
+  expect(unknownVariables('{{nom}} {{prix}}')).toEqual(['prix']); expect(fillTemplate('{{nom}} {{ entreprise }}', { nom: 'A$&\nB', entreprise: null })).toBe('A$& B {{ entreprise }}');
+  expect((await call('POST', '/lead-sequences', admin, { name: 'Mauvais', language: 'fr', steps: [T(0, { body: '{{prix}}' })] })).status).toBe(400);
+  expect((await call('POST', '/lead-sequences', rep, { name: 'Interdit', language: 'fr', steps: [T(0)] })).status).toBe(403);
+  const s = await sequence(), id = await newLead({ companyName: null }); await enrolled(s, id); await clock();
+  const m = (await mailsOf(id))[0]; expect(m.status).toBe('draft');
+  expect((await call('GET', `/messages/${m.id}`, rep)).body).toMatchObject({ blocked: 'placeholder_left', leadId: id });
+  expect((await call('GET', '/notifications', rep)).body.items.find((n: any) => n.data.messageId === m.id)).toMatchObject({ type: 'lead_draft' });
+  expect((await call('DELETE', `/messages/${m.id}`, rep)).body.error.code).toBe('sequence_message');
+  await call('PATCH', `/messages/${m.id}`, rep, { body: 'Bonjour, où en est votre projet ?' }); const a = (await call('POST', `/messages/${m.id}/submit`, rep)).body;
+  await decide(a); await until(m.id, 'sent');
+  const link = /unsubscribe\/([\w.-]+)/.exec(a.snapshot.text)![1];
+  expect((await fetch(`${base}/api/v1/unsubscribe/${link}`, { method: 'POST' })).status).toBe(200);
+  await clock(); expect((await leadOf(id)).sequence).toMatchObject({ status: 'stopped', stopReason: 'opted_out' }); expect((await leadOf(id)).optedOut).toBe(true);
+  expect((await enrolled(s, id)).body.skipped[0].reason).toBe('opted_out');
+  const other2 = await newLead(); await enrolled(s, other2); await call('POST', `/lead-sequences/${s.id}/active`, admin, { isActive: false });
+  await clock(); expect(await mailsOf(other2)).toHaveLength(0);
+  await call('POST', `/lead-sequences/${s.id}/active`, admin, { isActive: true }); await clock(); expect(await mailsOf(other2)).toHaveLength(1);
+  expect((await call('DELETE', `/lead-sequences/${s.id}`, admin)).status).toBe(409);
+});
+
+test('relances : rédaction par l’agent, sans coordonnées transmises, soumise mais non envoyée', async () => {
+  draft = { subject: 'Votre projet', body: 'Bonjour {{contact}},\n\nParlons de vos 3 ateliers.', rationale: 'Besoin exprimé.', usedFacts: [0] };
+  const s = await sequence({ steps: [T(0, { mode: 'ai', subject: '', body: '', instructions: 'Proposer un appel' })] }), id = await newLead(); await enrolled(s, id); await clock();
+  const m = (await mailsOf(id))[0]; await until(m.id, 'pending');
+  expect(JSON.stringify(prompts)).toContain('Proposer un appel'); expect(JSON.stringify(prompts)).not.toMatch(/Nadia|client\.example|71 555 666/);
+  expect((await pending(id)).snapshot.text).toContain('Bonjour Nadia Fictive'); expect(mails).toHaveLength(0);
+  draft = 500; const id2 = await newLead(); await enrolled(s, id2); await clock();
+  const m2 = (await mailsOf(id2))[0]; await until(m2.id, 'draft'); expect((await call('GET', '/notifications', rep)).body.items.some((n: any) => n.data.messageId === m2.id)).toBe(true);
+});
+
+test('relances automatiques : seulement les nouveaux leads qui remplissent les conditions, jamais les anciens', async () => {
+  const old = await newLead({ channel: 'referral' });
+  const s = await sequence({ name: 'Auto', autoOn: 'new', channels: ['referral'], minPoints: 20 });
+  const na = await sequence({ name: 'Sans réponse', autoOn: 'no_answer', channels: ['partner'] });
+  const yes = await newLead({ channel: 'referral' }), wrong = await newLead({ channel: 'social' }), called = await newLead({ channel: 'referral' }), missed = await newLead({ channel: 'partner' });
+  await call('POST', `/leads/${called}/events`, rep, { type: 'call' }); await clock();
+  expect((await leadOf(missed)).sequence).toBeNull();
+  await call('POST', `/leads/${missed}/events`, rep, { type: 'no_answer' }); await clock();
+  expect((await leadOf(yes)).sequence).toMatchObject({ name: 'Auto', status: 'active' }); expect((await leadOf(missed)).sequence).toMatchObject({ name: 'Sans réponse' });
+  for (const id of [old, wrong, called]) expect((await leadOf(id)).sequence).toBeNull();
+  await call('POST', `/leads/${yes}/stop-sequence`, rep); await clock(); expect((await leadOf(yes)).sequence.status).toBe('stopped'); // ne redémarre pas seule
+  for (const x of [s, na]) await call('POST', `/lead-sequences/${x.id}/active`, admin, { isActive: false });
+});
+
+test('email isolé à un lead, conversion, et effacement sans trace personnelle', async () => {
+  const id = await newLead();
+  expect((await call('POST', '/messages', rep, { leadId: id, prospectId: id, contactId: id })).status).toBe(400);
+  expect((await call('POST', '/messages', other, { leadId: id })).status).toBe(404);
+  const m = (await call('POST', '/messages', rep, { leadId: id, subject: 'Bonjour', body: 'Un mot sur votre projet.' })).body;
+  const a = (await call('POST', `/messages/${m.id}/submit`, rep)).body; await decide(a); await until(m.id, 'sent'); expect(mails).toHaveLength(1);
+  await call('PATCH', `/leads/${id}`, rep, { checks: ['need'] });
+  const waiting = (await call('POST', '/messages', rep, { leadId: id, subject: 'Suite', body: 'Encore un mot.' })).body;
+  const c = (await call('POST', `/leads/${id}/convert`, rep, { companyName: `Atelier Converti ${seq}`, confirmDuplicate: true })).body;
+  const list = (await call('GET', `/messages?prospectId=${c.prospectId}`, rep)).body.items;
+  expect(Object.fromEntries(list.map((x: any) => [x.id, x.status]))).toEqual({ [m.id]: 'sent', [waiting.id]: 'cancelled' });
+  expect((await call('DELETE', `/leads/${id}`, admin)).status).toBe(204);
+  expect((await call('GET', `/messages/${m.id}`, admin)).status).toBe(404);
+  const left = (await owner.query('SELECT m.*, a.snapshot, a.decided_by, a.content_hash FROM messages m JOIN approvals a ON a.message_id = m.id WHERE m.id = $1', [m.id])).rows[0];
+  expect(left).toMatchObject({ subject: '', body: '', lead_id: null, snapshot: {} }); expect(left.decided_by).toBeTruthy();
+  const link = /unsubscribe\/([\w.-]+)/.exec(a.snapshot.text)![1]; expect((await fetch(`${base}/api/v1/unsubscribe/${link}`)).status).toBe(404);
 });

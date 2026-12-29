@@ -1,18 +1,19 @@
 import type { Tx } from '../database/db.js';
 import { notify } from '../common/notify.js';
+import { stopSequence } from './sequences.js';
 
 export const CHANNELS = ['website', 'ads', 'social', 'trade_show', 'referral', 'phone', 'partner', 'other'] as const;
 export type Channel = (typeof CHANNELS)[number];
 /** Signaux notés : renseignements fournis, puis interactions. Points négatifs admis. */
-export const SIGNALS = ['professional_email', 'free_email', 'phone', 'company', 'message', 'referral', 'resubmitted', 'call', 'meeting', 'no_answer', 'not_interested'] as const;
+export const SIGNALS = ['professional_email', 'free_email', 'phone', 'company', 'message', 'referral', 'resubmitted', 'replied', 'call', 'meeting', 'no_answer', 'not_interested'] as const;
 export type Signal = (typeof SIGNALS)[number];
 export type Points = Record<Signal, number>;
-export const DEFAULT_POINTS: Points = { professional_email: 10, free_email: -5, phone: 5, company: 10, message: 10, referral: 20, resubmitted: 10, call: 10, meeting: 25, no_answer: -5, not_interested: -30 };
+export const DEFAULT_POINTS: Points = { professional_email: 10, free_email: -5, phone: 5, company: 10, message: 10, referral: 20, resubmitted: 10, replied: 20, call: 10, meeting: 25, no_answer: -5, not_interested: -30 };
 export interface CheckItem { key: string; label: string | null; required: boolean }
 export const DEFAULT_CHECKLIST: CheckItem[] = [{ key: 'need', label: null, required: true }, { key: 'decision_maker', label: null, required: false }, { key: 'budget', label: null, required: false }, { key: 'timing', label: null, required: false }];
 
 const FREE = /@(gmail|googlemail|yahoo|ymail|hotmail|outlook|live|msn|icloud|aol|proton|protonmail|gmx|topnet|planet|gnet|hexabyte|laposte|orange|free|wanadoo)\.[a-z.]+$/i;
-const REPEATED = ['resubmitted', 'call', 'meeting', 'no_answer', 'not_interested'] as const;
+const REPEATED = ['resubmitted', 'replied', 'call', 'meeting', 'no_answer', 'not_interested'] as const;
 
 /** Score explicable : chaque signal, son nombre d'occurrences et ses points. Les tentatives répétées sont plafonnées à trois. */
 export function leadSignals(l: { channel: string; email: string | null; phone: string | null; companyName: string | null; message: string | null }, events: Record<string, number>, points: Points) {
@@ -67,6 +68,7 @@ export async function receiveLead(tx: Tx, tenantId: string, b: NewLead, userId: 
       return { id: same.id, merged: true };
     }
     await addEvent(tx, tenantId, same.id, 'resubmitted', userId, b.message ?? null);
+    await stopSequence(tx, tenantId, same.id, 'resubmitted', userId); // la personne s'est manifestée : à une personne de répondre
     await rescore(tx, same.id);
     if (same.assignedTo && same.assignedTo !== userId) await notify(tx, tenantId, [same.assignedTo], 'lead_again', `again:${same.id}:${Date.now()}`, { leadId: same.id, title: same.fullName });
     return { id: same.id, merged: true };

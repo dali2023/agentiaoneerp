@@ -3,10 +3,12 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, ApiError, qs, useCan, useGet, useSession, type Page } from '../api';
 import { useT, type Key } from '../i18n';
 import { readCsv } from '../csv';
+import { MessageForm, MessageStatus } from './messages';
+import { LeadSequence, Sequences, StartSequence } from './sequences';
 import { DataTable, ErrorNote, Field, Form, Header, Input, Load, Modal, SearchBox, Section, Select, Tabs, Textarea, useAction, useFilters, useLabels } from '../ui';
 
 const CHANNELS = ['website', 'ads', 'social', 'trade_show', 'referral', 'phone', 'partner', 'other'];
-const SIGNALS = ['professional_email', 'free_email', 'phone', 'company', 'message', 'referral', 'resubmitted', 'call', 'meeting', 'no_answer', 'not_interested'];
+const SIGNALS = ['professional_email', 'free_email', 'phone', 'company', 'message', 'referral', 'resubmitted', 'replied', 'call', 'meeting', 'no_answer', 'not_interested'];
 const STATUS = ['open', 'new', 'contacted', 'converted', 'disqualified'];
 const isOpen = (l: any) => l.status === 'new' || l.status === 'contacted';
 const useTeam = () => { const can = useCan(); return useGet<Page>('/users?pageSize=100', can('crm:assign') && can('users:read')).data?.items ?? []; };
@@ -120,6 +122,8 @@ export function LeadsPage() {
   const f = useFilters();
   const team = useTeam();
   const [modal, setModal] = useState<'new' | 'import' | null>(null);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [startedOnce, setStartedOnce] = useState(false);
   const tab = f.get('tab') || 'list', status = f.get('status') || 'open';
   const { tab: _, days: __, ...filters } = f.all;
   const query = useGet<Page & { responseHours: number }>(`/leads${qs({ ...filters, status: status === 'all' ? '' : status })}`, tab === 'list');
@@ -135,8 +139,9 @@ export function LeadsPage() {
           <Select label={t('channel')} empty={t('all')} options={l.options('ch', CHANNELS)} value={f.get('channel')} onChange={(e) => f.set('channel', e.target.value)} />
           {can('crm:read_all') && <Select label={t('owner')} empty={t('all')} options={[['none', t('unassigned')], ...people(team, f.get('assignedTo'))]} value={f.get('assignedTo')} onChange={(e) => f.set('assignedTo', e.target.value)} />}
         </div>
-        <Load query={query}>{(d) => <DataTable head={[t('leadName'), t('leadPoints'), t('status'), t('channel'), t('owner'), t('receivedOn')]} data={d} filters={f} row={(x) => (
-          <tr key={x.id}><td><Link className="font-medium text-brand-700 hover:underline" to={`/leads/${x.id}`}><bdi>{x.fullName}</bdi></Link>{x.companyName && <span className="block text-xs text-stone-600"><bdi>{x.companyName}</bdi></span>}</td><td className="font-medium tabular-nums"><bdi>{x.points}</bdi></td><td><Waiting l={x} hours={d.responseHours} /></td><td>{t(`ch_${x.channel}` as Key)}</td><td>{x.assignedName ?? t('unassigned')}</td><td className="whitespace-nowrap">{dateTime(x.createdAt)}</td></tr>)} />}</Load>
+        <Load query={query}>{(d) => <DataTable head={[...(can('crm:write') ? [t('choose')] : []), t('leadName'), t('leadPoints'), t('status'), t('channel'), t('owner'), t('receivedOn')]} data={d} filters={f} row={(x) => (
+          <tr key={x.id}>{can('crm:write') && <td><input type="checkbox" aria-label={`${t('choose')} : ${x.fullName}`} className="size-4 accent-brand-700" disabled={!isOpen(x) || !x.email || (picked.length >= 100 && !picked.includes(x.id))} checked={picked.includes(x.id)} onChange={(e) => setPicked(e.target.checked ? [...picked, x.id] : picked.filter((k) => k !== x.id))} /></td>}<td><Link className="font-medium text-brand-700 hover:underline" to={`/leads/${x.id}`}><bdi>{x.fullName}</bdi></Link>{x.companyName && <span className="block text-xs text-stone-600"><bdi>{x.companyName}</bdi></span>}</td><td className="font-medium tabular-nums"><bdi>{x.points}</bdi></td><td><Waiting l={x} hours={d.responseHours} /></td><td>{t(`ch_${x.channel}` as Key)}</td><td>{x.assignedName ?? t('unassigned')}</td><td className="whitespace-nowrap">{dateTime(x.createdAt)}</td></tr>)} />}</Load>
+        {(picked.length > 0 || startedOnce) && <div className="card mt-4 max-w-xl p-4"><StartSequence leadIds={picked} onDone={() => { setStartedOnce(true); setPicked([]); }} /></div>}
       </>}
       {modal === 'new' && <Modal title={t('newLead')} onClose={() => setModal(null)}><Form action={create} onCancel={() => setModal(null)} onSubmit={create.mutate}><LeadFields /></Form></Modal>}
       {modal === 'import' && <ImportForm onClose={() => setModal(null)} />}
@@ -174,10 +179,12 @@ export function LeadPage() {
   const nav = useNavigate();
   const team = useTeam();
   const checkLabel = useCheckLabel();
-  const [modal, setModal] = useState<'edit' | 'convert' | 'disqualify' | null>(null);
+  const [modal, setModal] = useState<'edit' | 'convert' | 'disqualify' | 'mail' | null>(null);
   const [formKey, setFormKey] = useState(0);
   const close = () => setModal(null);
   const query = useGet(`/leads/${id}`);
+  const messages = useGet<Page>(`/messages${qs({ leadId: id })}`);
+  const optOut = useAction(() => api('POST', `/leads/${id}/opt-out`));
   const update = useAction((v: any) => api('PATCH', `/leads/${id}`, v), close);
   const event = useAction((v: any) => api('POST', `/leads/${id}/events`, v), () => setFormKey((k) => k + 1));
   const disqualify = useAction((v: any) => api('POST', `/leads/${id}/disqualify`, v), close);
@@ -191,13 +198,13 @@ export function LeadPage() {
       return (
         <>
           <Header title={<><bdi>{l.fullName}</bdi> <span className="text-base font-normal text-stone-600">{t(`ls_${l.status}` as Key)}</span></>}>
-            {write && <><button className="btn-2" onClick={() => setModal('edit')}>{t('edit')}</button><button className="btn-2" onClick={() => setModal('disqualify')}>{t('disqualify')}</button>{can('companies:write') && <button className="btn" disabled={todo.length > 0 || update.isPending} onClick={() => setModal('convert')}>{t('convertLead')}</button>}</>}
+            {write && <>{l.email && !l.optedOut && <button className="btn-2" onClick={() => setModal('mail')}>{t('newMessage')}</button>}<button className="btn-2" onClick={() => setModal('edit')}>{t('edit')}</button><button className="btn-2" onClick={() => setModal('disqualify')}>{t('disqualify')}</button>{can('companies:write') && <button className="btn" disabled={todo.length > 0 || update.isPending} onClick={() => setModal('convert')}>{t('convertLead')}</button>}</>}
             {l.status === 'disqualified' && can('crm:write') && <button className="btn-2" onClick={() => reopen.mutate(undefined)}>{t('reopen')}</button>}
             {l.prospectId && <Link className="btn" to={`/prospects/${l.prospectId}`}>{t('openProspect')}</Link>}
             {can('leads:manage') && <button className="btn-2" onClick={() => { if (confirm(t('confirmDelete'))) remove.mutate(undefined); }}>{t('delete')}</button>}
           </Header>
           {l.disqualifyReason && <p className="mb-4 text-sm"><b>{t('reason')} : </b><bdi>{l.disqualifyReason}</bdi></p>}
-          <ErrorNote error={(modal ? null : update.error) ?? reopen.error ?? remove.error} />
+          <ErrorNote error={(modal ? null : update.error) ?? optOut.error ?? reopen.error ?? remove.error} />
           <div className="grid items-start gap-5 lg:grid-cols-2">
             <div className="space-y-5">
               <Section title={t('leadNeed')}><p className="whitespace-pre-line text-sm">{l.message ? <bdi>{l.message}</bdi> : <span className="text-stone-500">{t('unknown')}</span>}</p></Section>
@@ -206,16 +213,19 @@ export function LeadPage() {
                 {write && todo.length > 0 && <p className="mt-3 text-sm text-amber-900">{t('checksFirst')}</p>}
               </Section>
               <Section title={`${t('leadPoints')} : ${l.points}`}>{l.signals.length ? <ul className="space-y-1 text-sm">{l.signals.map((s: any) => <li key={s.signal} className="flex justify-between gap-3"><span>{t(`sg_${s.signal}` as Key)}{s.count > 1 && ` × ${s.count}`}</span><span dir="ltr" className={`tabular-nums ${s.points < 0 ? 'text-red-700' : ''}`}>{s.points > 0 ? '+' : ''}{s.points}</span></li>)}</ul> : <p className="text-sm text-stone-500">{t('none')}</p>}</Section>
-              <Section title={t('information')}><dl className="grid gap-x-4 gap-y-2 text-sm sm:grid-cols-[10rem_1fr]">{rows.map(([k, v]) => <div key={k} className="contents"><dt className="text-stone-600">{k}</dt><dd className="mb-1 min-w-0 break-words sm:mb-0">{v ? <bdi>{v}</bdi> : <span className="text-stone-500">{t('unknown')}</span>}</dd></div>)}</dl></Section>
+              <Section title={t('information')}><dl className="grid gap-x-4 gap-y-2 text-sm sm:grid-cols-[10rem_1fr]">{rows.map(([k, v]) => <div key={k} className="contents"><dt className="text-stone-600">{k}</dt><dd className="mb-1 min-w-0 break-words sm:mb-0">{v ? <bdi>{v}</bdi> : <span className="text-stone-500">{t('unknown')}</span>}</dd></div>)}</dl>{l.email && (l.optedOut ? <p className="mt-3 text-sm font-medium text-red-800">{t('optedOut')}</p> : write && <button className="btn-2 mt-3" disabled={optOut.isPending} onClick={() => { if (confirm(t('confirmOptOut'))) optOut.mutate(undefined); }}>{t('optOut')}</button>)}</Section>
             </div>
             <div className="space-y-5">
               <Section title={t('owner')}>{can('crm:assign') && write && team.length ? <Select label={t('assignTo')} empty={t('unassigned')} disabled={update.isPending} options={people(team, l.assignedTo)} value={l.assignedTo ?? ''} onChange={(e) => update.mutate({ assignedTo: e.target.value || null })} /> : <p className="text-sm">{l.assignedName ?? t('unassigned')}</p>}</Section>
+              <LeadSequence l={l} write={write} />
+              {!!messages.data?.items.length && <Section title={t('messages')}><ul className="divide-y divide-stone-100">{messages.data.items.map((m) => <li key={m.id} className="flex justify-between gap-3 py-2 text-sm first:pt-0 last:pb-0"><Link className="text-brand-700 hover:underline" to={`/messages/${m.id}`}><bdi>{m.subject || t('mg_draft')}</bdi></Link><MessageStatus s={m.status} /></li>)}</ul></Section>}
               <Section title={t('history')}>
-                {write && <div key={formKey} className="mb-4 border-b border-stone-200 pb-4"><Form action={event} submit={t('add')} onSubmit={event.mutate}><Select label={t('type')} name="type" options={lb.options('le', ['call', 'meeting', 'no_answer', 'not_interested', 'note'])} /><Textarea label={t('activityText')} name="content" maxLength={5000} /></Form></div>}
-                <ol className="space-y-3">{l.events.map((e: any) => <li key={e.id} className="text-sm"><p className="text-xs text-stone-500">{t(`le_${e.type}` as Key)} · {dateTime(e.createdAt)}{e.userName && <> · <bdi>{e.userName}</bdi></>}</p>{e.content && <p className="whitespace-pre-line"><bdi>{e.content}</bdi></p>}</li>)}</ol>
+                {write && <div key={formKey} className="mb-4 border-b border-stone-200 pb-4"><Form action={event} submit={t('add')} onSubmit={event.mutate}><Select label={t('type')} name="type" options={lb.options('le', ['call', 'meeting', 'replied', 'no_answer', 'not_interested', 'note'])} /><Textarea label={t('activityText')} name="content" maxLength={5000} /></Form></div>}
+                <ol className="space-y-3">{l.events.map((e: any) => <li key={e.id} className="text-sm"><p className="text-xs text-stone-500">{t(`le_${e.type}` as Key)} · {dateTime(e.createdAt)}{e.userName && <> · <bdi>{e.userName}</bdi></>}</p>{e.content && <p className="whitespace-pre-line [overflow-wrap:anywhere]"><bdi>{e.type === 'sequence_stopped' ? t(`sr_${e.content}` as Key) : e.content}</bdi></p>}</li>)}</ol>
               </Section>
             </div>
           </div>
+          {modal === 'mail' && <MessageForm lead={l} onClose={close} />}
           {modal === 'edit' && <Modal title={t('edit')} onClose={close}><Form action={update} onCancel={close} onSubmit={update.mutate}><LeadFields l={l} /></Form></Modal>}
           {modal === 'convert' && <ConvertForm l={l} onClose={close} />}
           {modal === 'disqualify' && <Modal title={t('disqualify')} onClose={close}><Form action={disqualify} submit={t('disqualify')} onCancel={close} onSubmit={disqualify.mutate}><Input label={t('reason')} name="reason" required minLength={2} maxLength={500} /></Form></Modal>}
@@ -297,14 +307,15 @@ export function LeadSettingsPage() {
   const url = (x: any) => `${location.origin}/api/v1/forms/${x.key}`;
   return (
     <>
-      <Header title={t('leadSettings')}>{tab !== 'points' && <button className="btn" onClick={() => setModal({})}>{t(tab === 'forms' ? 'newForm' : 'newRule')}</button>}</Header>
-      <Tabs value={tab} options={[['forms', t('leadForms')], ['rules', t('leadRules')], ['points', t('qualification')]]} onChange={(v) => { setModal(null); f.set('tab', v === 'forms' ? '' : v); }} />
+      <Header title={t('leadSettings')}>{tab !== 'points' && <button className="btn" onClick={() => setModal({})}>{t(tab === 'forms' ? 'newForm' : tab === 'rules' ? 'newRule' : 'newSequence')}</button>}</Header>
+      <Tabs value={tab} options={[['forms', t('leadForms')], ['rules', t('leadRules')], ['sequences', t('sequences')], ['points', t('qualification')]]} onChange={(v) => { setModal(null); f.set('tab', v === 'forms' ? '' : v); }} />
       <ErrorNote error={patch.error ?? remove.error} />
       {tab === 'forms' && <><p className="mb-4 max-w-prose text-sm text-stone-600">{t('formsHelp')}</p><Load query={forms}>{(list) => (list.length ? <ul className="space-y-4">{list.map((x) => <li key={x.id} className="card flex flex-wrap items-start justify-between gap-3 p-4"><div className="min-w-0"><h2 className="font-medium"><bdi>{x.name}</bdi></h2><p className="text-sm text-stone-600">{t(`ch_${x.channel}` as Key)} · {t('views')} : {x.views} · {t('submissions')} : {x.submissions}{!x.isActive && <> · {t('inactive')}</>}</p></div>
         <div className="flex flex-wrap gap-2">{x.isActive && <><CopyLink url={url(x)} /><a className="btn-2" href={url(x)} target="_blank" rel="noopener noreferrer">{t('openForm')}</a></>}<button className="btn-2" onClick={() => setModal(x)}>{t('edit')}</button><button className="btn-2" onClick={() => patch.mutate({ path: `/lead-forms/${x.id}`, isActive: !x.isActive })}>{t(x.isActive ? 'deactivate' : 'activate')}</button></div></li>)}</ul> : <p className="card p-6 text-sm text-stone-500">{t('none')}</p>)}</Load></>}
       {tab === 'rules' && <><p className="mb-4 max-w-prose text-sm text-stone-600">{t('rulesHelp')}</p><Load query={rules}>{(list) => (list.length ? <ol className="space-y-4">{list.map((r, i) => <li key={r.id} className="card flex flex-wrap items-start justify-between gap-3 p-4"><div className="min-w-0"><h2 className="font-medium">{i + 1}. <bdi>{r.name}</bdi></h2>
         <p className="text-sm text-stone-600">{r.channels.length ? r.channels.map((c: string) => t(`ch_${c}` as Key)).join(', ') : t('anyChannel')} · {r.countries.length ? r.countries.map(l.country).join(', ') : t('anyCountry')}{!r.isActive && <> · {t('inactive')}</>}</p><p className="text-sm">{r.assignees.map((u: string) => team.find((x) => x.id === u)?.fullName ?? t('unknown')).join(', ')}</p></div>
         <div className="flex flex-wrap gap-2">{i > 0 && <button className="btn-2" disabled={patch.isPending} onClick={async () => { const o = list[i - 1]; await patch.mutateAsync({ path: `/lead-rules/${r.id}`, position: i - 1 }); await patch.mutateAsync({ path: `/lead-rules/${o.id}`, position: i }); }}>{t('moveUp')}</button>}<button className="btn-2" onClick={() => setModal(r)}>{t('edit')}</button><button className="btn-2" onClick={() => patch.mutate({ path: `/lead-rules/${r.id}`, isActive: !r.isActive })}>{t(r.isActive ? 'deactivate' : 'activate')}</button><button className="btn-2" onClick={() => { if (confirm(t('confirmDelete'))) remove.mutate(`/lead-rules/${r.id}`); }}>{t('delete')}</button></div></li>)}</ol> : <p className="card p-6 text-sm text-stone-500">{t('none')}</p>)}</Load></>}
+      {tab === 'sequences' && <Sequences adding={!!modal} onAdded={() => setModal(null)} />}
       {tab === 'points' && <Qualifying />}
       {modal && tab === 'forms' && <FormForm form={modal.id ? modal : undefined} onClose={() => setModal(null)} />}
       {modal && tab === 'rules' && <RuleForm rule={modal.id ? modal : undefined} team={team} onClose={() => setModal(null)} />}

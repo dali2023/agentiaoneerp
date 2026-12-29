@@ -19,6 +19,7 @@ import { AuthController, PlatformController } from './modules/auth.controller.js
 import { CompaniesController, ContactsController } from './modules/companies.controller.js';
 import { ApprovalsController, EmailSettingsController, FollowUpsController, MessagesController, UnsubscribeController } from './modules/messages.controller.js';
 import { LeadFormsController, LeadRulesController, LeadsController, PublicFormController } from './modules/leads.controller.js';
+import { LeadSequencesController } from './modules/sequences.controller.js';
 import { MonitoringController, NotificationsController, TendersController } from './modules/tenders.controller.js';
 import { ActivitiesController, OpportunitiesController, ProspectsController, ReportsController, TasksController } from './modules/crm.controller.js';
 
@@ -34,7 +35,7 @@ class HealthController {
   controllers: [HealthController, AuthController, PlatformController, UsersController, ReferenceController, CompaniesController, ContactsController,
     ProspectsController, ActivitiesController, OpportunitiesController, TasksController, ReportsController, DataSourcesController, AiController,
     MessagesController, ApprovalsController, EmailSettingsController, FollowUpsController, UnsubscribeController, TendersController, MonitoringController, NotificationsController,
-    LeadsController, LeadFormsController, LeadRulesController, PublicFormController],
+    LeadSequencesController, LeadsController, LeadFormsController, LeadRulesController, PublicFormController],
   providers: [Db, JobQueue, { provide: APP_GUARD, useClass: ThrottlerGuard }, { provide: APP_GUARD, useClass: AccessGuard }, { provide: APP_FILTER, useClass: ErrorFilter }],
 })
 class AppModule {}

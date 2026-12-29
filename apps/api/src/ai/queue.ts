@@ -59,7 +59,7 @@ export function startWorker(deps: MissionDeps) {
 export async function startClock(db: MissionDeps['db']) {
   const connection = { url: config().redisUrl!, maxRetriesPerRequest: null }, jobs = new JobQueue();
   const queue = new Queue(CLOCK, { connection });
-  const worker = new Worker(CLOCK, () => tick(db, (job) => jobs.watchTenders(job)), { connection });
+  const worker = new Worker(CLOCK, () => tick(db, (job) => jobs.watchTenders(job), (job) => jobs.draft(job)), { connection });
   const onError = (e: Error) => console.error(JSON.stringify({ level: 'error', msg: 'clock', error: e.message }));
   queue.on('error', onError); worker.on('error', onError);
   await queue.upsertJobScheduler('tick', { every: 5 * 60_000 }, { opts: { removeOnComplete: 10, removeOnFail: 100 } });

@@ -43,7 +43,7 @@ function Risk({ a }: { a: any }) {
   return <div className="flex flex-wrap items-center gap-2 text-sm"><span className={`rounded px-2 py-0.5 font-medium ${c}`}>{t(`rk_${a.risk}` as Key)}</span><span className="text-stone-600">{a.riskReasons.map((r: string) => t(`rr_${r}` as Key)).join(' · ')}</span></div>;
 }
 
-export function MessageForm({ prospectId, contacts, onClose }: { prospectId: string; contacts: any[]; onClose: () => void }) {
+export function MessageForm({ prospectId, contacts = [], lead, onClose }: { prospectId?: string; contacts?: any[]; lead?: any; onClose: () => void }) {
   const { t } = useT();
   const l = useLabels();
   const nav = useNavigate();
@@ -52,12 +52,12 @@ export function MessageForm({ prospectId, contacts, onClose }: { prospectId: str
   const [useAi, setUseAi] = useState<boolean | null>(null);
   const withAi = useAi ?? !!ai.data?.configured;
   const reachable = contacts.filter((k) => k.email && !k.optedOut);
-  const action = useAction((v: any) => api('POST', '/messages', { ...v, prospectId, useAi: withAi }), (m) => nav(`/messages/${m.id}`));
+  const action = useAction((v: any) => api('POST', '/messages', { ...v, ...(lead ? { leadId: lead.id } : { prospectId }), useAi: withAi }), (m) => nav(`/messages/${m.id}`));
   return (
     <Modal title={t('newMessage')} onClose={onClose}>
-      {!reachable.length ? <p className="text-sm">{t('noReachable')}</p> : (
+      {!lead && !reachable.length ? <p className="text-sm">{t('noReachable')}</p> : (
         <Form action={action} submit={t(withAi ? 'prepare' : 'writeMyself')} onCancel={onClose} onSubmit={(v) => action.mutate(v)}>
-          <Select label={t('recipient')} name="contactId" options={reachable.map((k) => [k.id, `${k.fullName}${k.jobTitle ? ` · ${k.jobTitle}` : ''}`])} />
+          {lead ? <p className="text-sm"><span className="text-stone-600">{t('mailTo')} : </span><bdi>{lead.fullName}</bdi> <bdi dir="ltr">{lead.email}</bdi></p> : <Select label={t('recipient')} name="contactId" options={reachable.map((k) => [k.id, `${k.fullName}${k.jobTitle ? ` · ${k.jobTitle}` : ''}`])} />}
           <div className="grid gap-4 sm:grid-cols-2"><Select label={t('messageKind')} name="kind" options={l.options('mk', ['prospecting', 'follow_up'])} /><Select label={t('language')} name="language" options={LANGS} defaultValue={lang} /></div>
           <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="size-4 accent-brand-700" checked={withAi} disabled={!ai.data?.configured} onChange={(e) => setUseAi(e.target.checked)} />{t('draftWithAi')}</label>
           {withAi ? <><Textarea label={`${t('instructions')} (${t('optional')})`} name="instructions" maxLength={2000} /><p className="text-xs text-stone-500">{t('draftPrivacy')}</p></> : !ai.data?.configured && <p className="text-xs text-stone-500">{t('aiOff')}</p>}
@@ -127,7 +127,7 @@ export function MessagePage() {
       const last = m.approvals[0];
       return (
         <>
-          <Header title={m.companyName}><Link className="btn-2" to={`/prospects/${m.prospectId}`}>{t('openProspect')}</Link></Header>
+          <Header title={m.companyName}><Link className="btn-2" to={m.leadId ? `/leads/${m.leadId}` : `/prospects/${m.prospectId}`}>{t(m.leadId ? 'openLead' : 'openProspect')}</Link></Header>
           <p className="mb-4 text-sm text-stone-600"><MessageStatus s={m.status} /> · {t(`mk_${m.kind}` as Key)}{m.sentAt && <> · {dateTime(m.sentAt)}</>}</p>
           {m.status === 'drafting' && <Note>{t('draftingText')}</Note>}
           {m.errorCode && m.status !== 'uncertain' && <div role="alert" className="mb-4 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-900"><p>{t(`w_${m.errorCode}` as Key)}{m.status === 'approved' && ` ${t('willRetry')}`}</p>{m.errorDetail && <p dir="ltr" className="mt-1 break-words text-start text-xs">{m.errorDetail}</p>}</div>}
@@ -145,18 +145,18 @@ export function MessagePage() {
                   {['pending', 'approved'].includes(m.status) && <p className="text-sm text-amber-900">{t('editCancels')}</p>}
                 </Form></Section>
                 : (last && ['pending', 'approved', 'sending', 'sent', 'uncertain'].includes(m.status) ? <Mail s={last.snapshot} lang={m.language} /> : m.preview && <Mail s={m.preview} lang={m.language} />)}
-              {write && !editing && m.status !== 'drafting' && <div className="flex flex-wrap gap-2">
+              {write && !editing && !['drafting', 'cancelled'].includes(m.status) && <div className="flex flex-wrap gap-2">
                 {open && m.preview && <button className="btn" disabled={act.isPending} onClick={() => act.mutate('submit')}>{t('submit')}</button>}
                 {(open && m.preview) || ['pending', 'approved'].includes(m.status) ? <button className="btn-2" onClick={() => setEditing(true)}>{t('edit')}</button> : null}
                 {['pending', 'approved'].includes(m.status) && <button className="btn-2" disabled={act.isPending} onClick={() => act.mutate('withdraw')}>{t('withdraw')}</button>}
-                {m.status === 'draft' && !m.approvals.length && <button className="btn-2 !text-red-800" disabled={remove.isPending} onClick={() => { if (confirm(t('confirmDelete'))) remove.mutate(undefined); }}>{t('delete')}</button>}
+                {m.status === 'draft' && !m.approvals.length && !m.enrollmentId && <button className="btn-2 !text-red-800" disabled={remove.isPending} onClick={() => { if (confirm(t('confirmDelete'))) remove.mutate(undefined); }}>{t('delete')}</button>}
                 {m.status === 'pending' && can('messages:approve') && <Link className="btn" to="/approvals">{t('approvals')}</Link>}
               </div>}
               <ErrorNote error={act.error ?? remove.error} />
               <Evidence m={m} />
             </div>
             <div className="space-y-5">
-              <Section title={t('recipient')}><p className="text-sm font-medium">{m.contact.fullName}</p><p className="text-sm text-stone-600">{m.contact.jobTitle}</p><p className="text-sm"><bdi dir="ltr">{m.contact.email ?? t('unknown')}</bdi></p><Verified status={m.contact.verificationStatus} />{m.contact.sourceUrl && <p className="mt-1 text-sm"><ExternalLink href={m.contact.sourceUrl} /></p>}</Section>
+              <Section title={t('recipient')}><p className="text-sm font-medium">{m.contact.fullName}</p><p className="text-sm text-stone-600">{m.contact.jobTitle}</p><p className="text-sm"><bdi dir="ltr">{m.contact.email ?? t('unknown')}</bdi></p>{m.leadId ? <p className="text-sm text-stone-600">{t(m.contact.consentAt ? 'consentGiven' : 'rr_no_consent')}</p> : <Verified status={m.contact.verificationStatus} />}{m.contact.sourceUrl && <p className="mt-1 text-sm"><ExternalLink href={m.contact.sourceUrl} /></p>}</Section>
               <Section title={t('decisions')}>{m.approvals.length ? <ol className="space-y-3 text-sm">{m.approvals.map((a: any) => <li key={a.id}><p className="font-medium">{t(`ap_${a.status}` as Key)}</p><p className="text-xs text-stone-500">{t('requestedBy')} <bdi>{a.requestedName}</bdi> · <bdi>{dateTime(a.createdAt)}</bdi>{a.decidedName && <><br />{t('decidedBy')} <bdi>{a.decidedName}</bdi> · <bdi>{dateTime(a.decidedAt)}</bdi></>}</p>{a.note && <p><bdi>{a.note}</bdi></p>}</li>)}</ol> : <p className="text-sm text-stone-500">{t('none')}</p>}</Section>
             </div>
           </div>
@@ -171,7 +171,7 @@ function ApprovalCard({ a }: { a: any }) {
   const action = useAction((v: { decision: string; note?: string | null }) => api('POST', `/approvals/${a.id}/decision`, { ...v, contentHash: a.contentHash }), () => setRejecting(false));
   return (
     <li className="card space-y-4 p-4">
-      <div><h2 className="font-medium">{t('actionEmail')} · <Link className="text-brand-700 hover:underline" to={`/prospects/${a.prospectId}`}>{a.companyName}</Link></h2><p className="mt-0.5 text-sm text-stone-600">{t(`mk_${a.kind}` as Key)} · {t('requestedBy')} <bdi>{a.requestedName}</bdi> · <bdi>{dateTime(a.createdAt)}</bdi>{a.jobTitle && <> · <bdi>{a.jobTitle}</bdi></>}</p></div>
+      <div><h2 className="font-medium">{t('actionEmail')} · <Link className="text-brand-700 hover:underline" to={a.leadId ? `/leads/${a.leadId}` : `/prospects/${a.prospectId}`}>{a.companyName}</Link></h2><p className="mt-0.5 text-sm text-stone-600">{t(`mk_${a.kind}` as Key)} · {t('requestedBy')} <bdi>{a.requestedName}</bdi> · <bdi>{dateTime(a.createdAt)}</bdi>{a.jobTitle && <> · <bdi>{a.jobTitle}</bdi></>}</p></div>
       <Risk a={a} />
       <Mail s={a.snapshot} lang={/[\u0600-\u06ff]/.test(a.snapshot.text.slice(0, 40)) ? 'ar' : 'fr'} />
       <Evidence m={a} />

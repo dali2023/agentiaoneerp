@@ -13,7 +13,7 @@ Référence fonctionnelle : [`docs/cahier-des-charges-v1.md`](docs/cahier-des-ch
 | 4 | Scoring et qualification | Livré, saisie humaine ou proposition de l'agent |
 | 5 | Orchestrateur et agents | Livré pour la recherche, l'enrichissement et le scoring ; assistant conversationnel à faire |
 | 6 | Veille et appels d'offres | Appels d'offres livrés ; veille générale (marché, réglementation, concurrents) à faire |
-| 7 | Validation humaine et communication | Livré pour les emails ; modèles paramétrables, campagnes et lecture des réponses à faire |
+| 7 | Validation humaine et communication | Livré pour les emails ; relances de leads par séquences comprises ; modèles pour les prospects et lecture des réponses à faire |
 | 8 et 9 | ONE ERP, rapports avancés | À faire |
 
 Les marchés (`/markets`) sont disponibles par API, sans écran.
@@ -66,6 +66,11 @@ Un lead est un contact entrant, pas encore vérifié. Une fois qualifié, il est
 - **Qualification** : liste de contrôle réglable ; les étapes obligatoires bloquent la conversion.
 - **Rappel** : une notification quand un lead reste sans réponse au-delà du délai choisi. Le worker doit tourner.
 - **Résultats** : par canal, par commercial et par formulaire.
+- **Relances** : séquences de 1 à 8 emails (texte fixe ou rédaction par l'IA), démarrées à la main ou automatiquement (nouveau lead, appel sans réponse).
+  Chaque email est préparé à sa date, puis attend une approbation ; le délai suivant part de l'envoi réel. Un appel abouti, un rendez-vous, une réponse, une nouvelle demande,
+  une désinscription, la conversion ou la mise à l'écart arrête la séquence et annule l'email non parti.
+  La messagerie n'est pas lue : une réponse reçue doit être notée sur la fiche. Aucun suivi d'ouverture ni de clic.
+- **Effacement** : supprimer un lead vide le contenu de ses emails. Il ne reste que l'approbation (qui, quand, empreinte).
 
 Le formulaire public ne s'intègre pas en iframe. Il accepte 10 envois par minute et par adresse, et 500 par jour.
 
