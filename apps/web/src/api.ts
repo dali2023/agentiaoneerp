@@ -15,8 +15,8 @@ async function send(method: string, path: string, body?: unknown) {
   let res: Response;
   try {
     res = await fetch(`/api/v1${path}`, {
-      method, body: body === undefined ? undefined : JSON.stringify(body),
-      headers: { ...(body !== undefined && { 'Content-Type': 'application/json' }), ...(accessToken && { Authorization: `Bearer ${accessToken}` }) },
+      method, body: body === undefined || body instanceof FormData ? body : JSON.stringify(body),
+      headers: { ...(body !== undefined && !(body instanceof FormData) && { 'Content-Type': 'application/json' }), ...(accessToken && { Authorization: `Bearer ${accessToken}` }) },
     });
   } catch { throw new ApiError(0, 'network', 'network'); }
   const data = await res.text().then((x) => { try { return x ? JSON.parse(x) : null; } catch { return null; } });
@@ -36,6 +36,16 @@ export async function api<T = any>(method: string, path: string, body?: unknown)
     }
     return send(method, path, body);
   }
+}
+
+/** Le téléchargement passe par le jeton d'accès : un lien simple ne le porterait pas. */
+export async function download(path: string, name: string) {
+  await api('GET', '/auth/me'); // renouvelle le jeton s'il a expiré
+  const res = await fetch(`/api/v1${path}`, { headers: { Authorization: `Bearer ${accessToken}` } }).catch(() => { throw new ApiError(0, 'network', 'network'); });
+  if (!res.ok) throw new ApiError(res.status, 'error', `HTTP ${res.status}`);
+  const url = URL.createObjectURL(await res.blob());
+  Object.assign(document.createElement('a'), { href: url, download: name }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
 export async function restore() {
@@ -59,8 +69,8 @@ export const qs = (o: Record<string, unknown>) => {
   return p.size ? `?${p}` : '';
 };
 export interface Page<T = any> { items: T[]; total: number; page: number; pageSize: number }
-export const useGet = <T = any>(path: string, enabled = true, poll?: (d: T | undefined) => boolean) =>
-  useQuery<T>({ queryKey: [path], queryFn: () => api('GET', path), enabled, placeholderData: (p) => p, refetchInterval: poll && ((q) => (poll(q.state.data as T | undefined) ? 2000 : false)) });
+export const useGet = <T = any>(path: string, enabled = true, poll?: (d: T | undefined) => boolean, everyMs?: number) =>
+  useQuery<T>({ queryKey: [path], queryFn: () => api('GET', path), enabled, placeholderData: (p) => p, refetchInterval: everyMs ?? (poll && ((q) => (poll(q.state.data as T | undefined) ? 2000 : false))) });
 
 interface Named { nameFr: string; nameAr: string; nameEn: string }
 export interface Reference {

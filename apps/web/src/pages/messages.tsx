@@ -2,18 +2,13 @@ import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, qs, useCan, useGet, type Page } from '../api';
 import { useLang, useT, type Key } from '../i18n';
-import { DataTable, ErrorNote, ExternalLink, Form, Header, Input, Load, Modal, Pager, Score, Section, Select, Textarea, useAction, useFilters, useLabels, Verified } from '../ui';
+import { DataTable, ErrorNote, ExternalLink, Form, Header, Input, Load, Modal, Note, Pager, Score, Section, Select, Tabs, Textarea, useAction, useFilters, useLabels, Verified } from '../ui';
 
 const LANGS: [string, string][] = [['fr', 'Français'], ['ar', 'العربية'], ['en', 'English']];
 const BUSY = ['drafting', 'approved', 'sending'];
 const TONE: Record<string, string> = { sent: 'text-brand-700', pending: 'text-amber-800', approved: 'text-brand-700', failed: 'text-red-700', uncertain: 'text-red-700', rejected: 'text-red-700' };
 export const MessageStatus = ({ s }: { s: string }) => { const { t } = useT(); return <span className={`font-medium ${TONE[s] ?? 'text-stone-600'}`}>{t(`mg_${s}` as Key)}</span>; };
-const Note = ({ children }: { children: React.ReactNode }) => <div role="status" className="mb-4 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950">{children}</div>;
 const rtl = (lang: string) => (lang === 'ar' ? 'rtl' : 'ltr');
-
-function Tabs({ value, options, onChange }: { value: string; options: [string, string][]; onChange: (v: string) => void }) {
-  return <div className="mb-4 flex flex-wrap gap-2">{options.map(([k, l]) => <button key={k} aria-pressed={value === k} className={`rounded-md border px-3 py-1.5 text-sm ${value === k ? 'border-brand-700 bg-brand-50 font-medium text-brand-900' : 'border-stone-300 bg-white'}`} onClick={() => onChange(k)}>{l}</button>)}</div>;
-}
 
 /** Le message tel qu'il partira, signature et mention de désinscription comprises. */
 function Mail({ s, lang }: { s: any; lang: string }) {

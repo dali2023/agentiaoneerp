@@ -2,13 +2,14 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Navigate, NavLink, Route, Routes, useLocation } from 'react-router-dom';
-import { ApiError, login, logout, restore, useCan, useSession } from './api';
+import { ApiError, login, logout, restore, useCan, useGet, useSession } from './api';
 import { useLang, useT, type Key, type Lang } from './i18n';
 import './index.css';
 import { AuditPage, ScoringPage, UsersPage } from './pages/admin';
 import { CompaniesPage, CompanyPage } from './pages/companies';
 import { DashboardPage, PipelinePage, TasksPage } from './pages/crm';
 import { ApprovalsPage, EmailSettingsPage, MessagePage, MessagesPage } from './pages/messages';
+import { NotificationsPage, TenderPage, TendersPage, WatchPage } from './pages/tenders';
 import { MissionPage, MissionsPage, SourcesPage } from './pages/research';
 import { ProspectPage, ProspectsPage } from './pages/prospects';
 import { Form, Input, useAction } from './ui';
@@ -46,7 +47,7 @@ function Login() {
 
 const NAV: [string, Key, string][] = [
   ['/', 'dashboard', 'reports:read'], ['/prospects', 'prospects', 'crm:read'], ['/pipeline', 'pipeline', 'crm:read'], ['/tasks', 'tasks', 'crm:read'],
-  ['/messages', 'messages', 'crm:read'], ['/approvals', 'approvals', 'messages:approve'], ['/research', 'research', 'ai:run'], ['/companies', 'companies', 'companies:read'],
+  ['/tenders', 'tenders', 'tenders:read'], ['/watch', 'watches', 'ai:manage'], ['/messages', 'messages', 'crm:read'], ['/approvals', 'approvals', 'messages:approve'], ['/research', 'research', 'ai:run'], ['/companies', 'companies', 'companies:read'],
   ['/sources', 'sources', 'ai:manage'], ['/email', 'emailSettings', 'messages:manage'], ['/scoring', 'settings', 'scoring:manage'], ['/users', 'users', 'users:manage'], ['/audit', 'audit', 'audit:read'],
 ];
 
@@ -57,6 +58,7 @@ function Shell() {
   const [open, setOpen] = useState(false);
   const { pathname } = useLocation();
   useEffect(() => setOpen(false), [pathname]);
+  const unread = useGet('/notifications?pageSize=1', true, undefined, 60_000).data?.unread ?? 0;
   const signOut = useAction(() => logout());
   return (
     <div className="min-h-screen md:flex">
@@ -68,7 +70,7 @@ function Shell() {
         <div className={`${open ? 'flex' : 'hidden'} flex-1 flex-col justify-between border-b border-stone-200 md:flex md:border-0`}>
           <nav className="space-y-0.5 p-2">{NAV.filter(([, , p]) => can(p)).map(([to, k]) => (
             <NavLink key={to} to={to} end={to === '/'} className={({ isActive }) => `block rounded-md px-3 py-2 text-sm ${isActive ? 'bg-brand-50 font-medium text-brand-900' : 'text-stone-700 hover:bg-stone-100'}`}>{t(k)}</NavLink>))}</nav>
-          <div className="space-y-2 p-4"><p className="truncate text-sm">{me.fullName}</p><LangSelect /><button className="btn-2 w-full" onClick={() => signOut.mutate(undefined)}>{t('logout')}</button></div>
+          <div className="space-y-2 p-4"><NavLink to="/notifications" className="flex items-center justify-between rounded-md py-1 text-sm text-stone-700 hover:underline">{t('notifications')}{unread > 0 && <span className="rounded-full bg-brand-700 px-2 text-xs font-medium leading-5 text-white">{unread}</span>}</NavLink><p className="truncate text-sm">{me.fullName}</p><LangSelect /><button className="btn-2 w-full" onClick={() => signOut.mutate(undefined)}>{t('logout')}</button></div>
         </div>
       </aside>
       <main className="min-w-0 flex-1 p-4 md:p-8">
@@ -78,6 +80,7 @@ function Shell() {
           <Route path="/companies" element={<CompaniesPage />} /><Route path="/companies/:id" element={<CompanyPage />} />
           <Route path="/research" element={<MissionsPage />} /><Route path="/research/:id" element={<MissionPage />} /><Route path="/sources" element={<SourcesPage />} />
           <Route path="/messages" element={<MessagesPage />} /><Route path="/messages/:id" element={<MessagePage />} /><Route path="/approvals" element={<ApprovalsPage />} /><Route path="/email" element={<EmailSettingsPage />} />
+          <Route path="/tenders" element={<TendersPage />} /><Route path="/tenders/:id" element={<TenderPage />} /><Route path="/watch" element={<WatchPage />} /><Route path="/notifications" element={<NotificationsPage />} />
           <Route path="/scoring" element={<ScoringPage />} /><Route path="/users" element={<UsersPage />} /><Route path="/audit" element={<AuditPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

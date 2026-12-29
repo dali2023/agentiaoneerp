@@ -12,7 +12,7 @@ Référence fonctionnelle : [`docs/cahier-des-charges-v1.md`](docs/cahier-des-ch
 | 3 | Recherche, sources, déduplication | Livré, sauf fusion de doublons et lecture des PDF |
 | 4 | Scoring et qualification | Livré, saisie humaine ou proposition de l'agent |
 | 5 | Orchestrateur et agents | Livré pour la recherche, l'enrichissement et le scoring ; assistant conversationnel à faire |
-| 6 | Veille et appels d'offres | À faire |
+| 6 | Veille et appels d'offres | Appels d'offres livrés ; veille générale (marché, réglementation, concurrents) à faire |
 | 7 | Validation humaine et communication | Livré pour les emails ; modèles paramétrables, campagnes et lecture des réponses à faire |
 | 8 et 9 | ONE ERP, rapports avancés | À faire |
 
@@ -42,6 +42,19 @@ planification → lecture et extraction → comparaison avec le CRM → enrichis
 - **Coûts** : quota mensuel de jetons par organisation, 3 missions simultanées, chaque appel tracé dans `ai_runs`.
 - **Données envoyées au fournisseur du modèle** : texte des pages lues, objectif et description de votre offre. Pour un brouillon d'email : aussi l'entreprise,
   la fonction du contact, le besoin, les justificatifs du score et les cinq dernières activités. Nom, email et téléphone du contact sont retirés ; d'autres noms cités dans une note ne le sont pas.
+
+## Appels d'offres
+
+Portail surveillé ou saisie manuelle → fiche → documents → analyse → exigences à vérifier → décision humaine.
+
+- **Surveillance** : choisir des sources, des mots-clés, des pays et une fréquence. Le worker relit les portails, sans repayer l'examen des liens déjà vus. Il respecte `robots.txt` ;
+  un portail qui exige une connexion, ou qui n'affiche ses avis qu'en JavaScript, n'est pas lisible : déposer alors le dossier à la main.
+- **Documents** : PDF et Word (.docx), 20 Mo et 20 fichiers par fiche. Les pages scannées passent par un OCR français, arabe et anglais exécuté sur votre serveur (40 pages par document). Les archives ZIP ne sont pas lues.
+- **Exigences** : chacune cite un passage retrouvé mot pour mot dans le dossier, avec sa page. Le reste est écarté. Une date limite n'est retenue que si son passage se relit comme cette date, sans IA.
+- **Score** : une note exige aussi un passage de « votre offre ». Ce que votre offre ne dit pas figure comme non évalué. Le score ne confirme pas l'éligibilité.
+- **Décision** : l'application ne dépose jamais d'offre. Chaque décision est tracée avec le score et les exigences encore ouvertes à ce moment.
+- **Alertes** dans l'application : nouvel avis, analyse terminée, échéance à 7 puis 2 jours.
+- Le texte des dossiers est envoyé au fournisseur d'IA. Les fichiers sont conservés dans PostgreSQL : en tenir compte pour les sauvegardes.
 
 ## Emails et validation
 

@@ -2,9 +2,10 @@ import { Injectable, type OnModuleDestroy } from '@nestjs/common';
 import { type JobsOptions, Queue, Worker } from 'bullmq';
 import { config } from '../common/config.js';
 import { abandonJob, type MessageJob, runDraft, runSend } from '../messages/jobs.js';
+import { failAnalysis, releaseRule, runAnalysis, runWatch, type TenderJob, tick, type WatchJob } from '../tenders/jobs.js';
 import { failTask, type MissionDeps, runMission } from './mission.js';
 
-const MISSIONS = 'ai-missions', MESSAGES = 'messages';
+const MISSIONS = 'ai-missions', MESSAGES = 'messages', TENDERS = 'tenders', CLOCK = 'clock';
 interface Job { tenantId: string; taskId: string }
 
 @Injectable()
@@ -16,6 +17,9 @@ export class JobQueue implements OnModuleDestroy {
   add(job: Job) { return this.push(MISSIONS, 'research', job, { jobId: job.taskId }); }
   draft(job: MessageJob) { return this.push(MESSAGES, 'draft', job, { jobId: `draft-${job.messageId}-${Date.now()}` }); }
   send(job: MessageJob & { approvalId: string }) { return this.push(MESSAGES, 'send', job, { jobId: `send-${job.approvalId}`, attempts: 5, backoff: { type: 'exponential', delay: this.sendRetryMs } }); }
+
+  analyzeTender(job: TenderJob) { return this.push(TENDERS, 'analyze', job, { jobId: `analyze-${job.tenderId}-${Date.now()}` }); }
+  watchTenders(job: WatchJob) { return this.push(TENDERS, 'watch', job, { jobId: `watch-${job.ruleId}-${Date.now()}` }); }
 
   /** Échoue vite si Redis est injoignable, au lieu de bloquer la requête. */
   private async push(name: string, type: string, data: object, options: JobsOptions) {
@@ -41,6 +45,23 @@ export function startWorker(deps: MissionDeps) {
   missions.on('failed', (job) => { if (job) void failTask(deps.db, job.data.tenantId, job.data.taskId, 'internal_error').catch(() => {}); });
   const messages = new Worker<MessageJob>(MESSAGES, (job) => (job.name === 'draft' ? runDraft(deps, job.data) : runSend(deps, job)), { ...options, concurrency: 5 });
   messages.on('failed', (job) => { if (job) void abandonJob(deps.db, job.name, job.data).catch(() => {}); });
-  missions.on('error', onError); messages.on('error', onError);
-  return { close: async () => { await Promise.all([missions.close(), messages.close()]); } };
+  // Lecture de documents : coûteuse en mémoire, donc deux à la fois.
+  const tenders = new Worker<any>(TENDERS, (job) => (job.name === 'analyze' ? runAnalysis(deps, job.data) : runWatch(deps, job.data)), { ...options, concurrency: 2 });
+  tenders.on('failed', (job) => {
+    if (job) void (job.name === 'analyze' ? failAnalysis(deps.db, job.data.tenantId, job.data.tenderId, 'internal_error') : releaseRule(deps.db, job.data.tenantId, job.data.ruleId, 'internal_error')).catch(() => {});
+  });
+  const all = [missions, messages, tenders];
+  for (const w of all) w.on('error', onError);
+  return { close: async () => { await Promise.all(all.map((w) => w.close())); } };
+}
+
+/** Une seule horloge par file, quel que soit le nombre de workers. */
+export async function startClock(db: MissionDeps['db']) {
+  const connection = { url: config().redisUrl!, maxRetriesPerRequest: null }, jobs = new JobQueue();
+  const queue = new Queue(CLOCK, { connection });
+  const worker = new Worker(CLOCK, () => tick(db, (job) => jobs.watchTenders(job)), { connection });
+  const onError = (e: Error) => console.error(JSON.stringify({ level: 'error', msg: 'clock', error: e.message }));
+  queue.on('error', onError); worker.on('error', onError);
+  await queue.upsertJobScheduler('tick', { every: 5 * 60_000 }, { opts: { removeOnComplete: 10, removeOnFail: 100 } });
+  return { close: async () => { await Promise.all([worker.close(), queue.close(), jobs.onModuleDestroy()]); } };
 }

@@ -10,7 +10,7 @@ import { PageError } from './errors.js';
 // Module CommonJS dont les types n'ont pas d'export par défaut exploitable en ESM.
 const robotsParser: (url: string, txt: string) => { isAllowed(url: string, ua: string): boolean | undefined; getCrawlDelay(ua: string): number | undefined } = createRequire(import.meta.url)('robots-parser');
 
-export interface Page { url: string; title: string; text: string; links: { url: string; label: string }[] }
+export interface Page { url: string; title: string; text: string; links: { url: string; label: string }[]; documents: { url: string; label: string }[] }
 
 const MAX_BYTES = 2_000_000;
 const TIMEOUT_MS = 20_000;
@@ -61,29 +61,41 @@ export class PageFetcher {
   constructor(private readonly dispatcher: Dispatcher = defaultDispatcher(), private readonly delayMs = 1000) {}
 
   async get(raw: string, allowed: (site: string) => boolean): Promise<Page> {
+    const { url, res } = await this.load(raw, allowed);
+    if (!/^(text\/html|application\/xhtml\+xml)/i.test(res.type)) throw new PageError('not_html');
+    const page = htmlToPage(decode(res.body, res.type), url.href);
+    if (page.text.length < 40) throw new PageError('empty'); // souvent un site rendu en JavaScript
+    return page;
+  }
+
+  /** Document public (PDF, Word), avec les mêmes contrôles qu'une page. Son type est vérifié par l'appelant. */
+  async file(raw: string, allowed: (site: string) => boolean, maxBytes: number): Promise<Buffer> {
+    const { res } = await this.load(raw, allowed, { maxBytes, timeoutMs: 60_000 });
+    if (/^text\/html/i.test(res.type)) throw new PageError('not_document');
+    return res.body;
+  }
+
+  private async load(raw: string, allowed: (site: string) => boolean, limits?: { maxBytes: number; timeoutMs: number }) {
     let url = checkUrl(raw);
     for (let hop = 0; hop < 5; hop++) {
       if (!allowed(siteOf(url.href))) throw new PageError('outside_source');
       const robots = await this.robotsFor(url.origin);
       if (robots.isAllowed(url.href, ROBOTS_NAME) === false) throw new PageError('robots');
       await this.wait(url.host, robots.getCrawlDelay(ROBOTS_NAME));
-      const res = await this.raw(url);
+      const res = await this.raw(url, limits);
       if (res.location) { url = checkUrl(new URL(res.location, url).href); continue; }
       if (res.status !== 200) throw new PageError('http_error', `HTTP ${res.status}`);
-      if (!/^(text\/html|application\/xhtml\+xml)/i.test(res.type)) throw new PageError('not_html');
-      const page = htmlToPage(decode(res.body, res.type), url.href);
-      if (page.text.length < 40) throw new PageError('empty'); // souvent un site rendu en JavaScript
-      return page;
+      return { url, res };
     }
     throw new PageError('too_many_redirects');
   }
 
   close() { return this.dispatcher.close(); }
 
-  private async raw(url: URL) {
-    const signal = AbortSignal.timeout(TIMEOUT_MS);
+  private async raw(url: URL, { maxBytes, timeoutMs } = { maxBytes: MAX_BYTES, timeoutMs: TIMEOUT_MS }) {
+    const signal = AbortSignal.timeout(timeoutMs);
     try {
-      const res = await request(url, { dispatcher: this.dispatcher, signal, headers: { 'user-agent': config().userAgent, accept: 'text/html,application/xhtml+xml', 'accept-encoding': 'identity' } });
+      const res = await request(url, { dispatcher: this.dispatcher, signal, headers: { 'user-agent': config().userAgent, accept: 'text/html,application/xhtml+xml,application/pdf,*/*;q=0.5', 'accept-encoding': 'identity' } });
       const location = [301, 302, 303, 307, 308].includes(res.statusCode) ? String(res.headers.location ?? '') : '';
       if (location || res.statusCode !== 200) {
         res.body.on('error', () => {}).destroy();
@@ -93,7 +105,7 @@ export class PageFetcher {
       let size = 0;
       for await (const c of res.body) {
         size += c.length;
-        if (size > MAX_BYTES) throw new PageError('too_large');
+        if (size > maxBytes) throw new PageError('too_large');
         chunks.push(c);
       }
       return { status: 200, location: '', type: String(res.headers['content-type'] ?? ''), body: Buffer.concat(chunks) };
@@ -135,6 +147,8 @@ function decode(body: Buffer, type: string): string {
   try { return new TextDecoder(charset).decode(body); } catch { return new TextDecoder().decode(body); }
 }
 
+export function decodeName(u: URL): string { const n = u.pathname.split('/').pop()!; try { return decodeURIComponent(n); } catch { return n; } }
+
 const SKIP = new Set(['script', 'style', 'noscript', 'svg', 'template', 'iframe']);
 const INLINE = new Set(['a', 'b', 'i', 'em', 'strong', 'span', 'small', 'u', 'font', 'abbr', 'sup', 'sub', 'mark', 'bdi', 'bdo', 'wbr']);
 
@@ -142,7 +156,7 @@ const INLINE = new Set(['a', 'b', 'i', 'em', 'strong', 'span', 'small', 'u', 'fo
 export function htmlToPage(html: string, base: string): Page {
   const parser = new SAXParser();
   const site = siteOf(base);
-  const links = new Map<string, string>();
+  const links = new Map<string, string>(), documents = new Map<string, string>();
   let text = '', title = '', skip = 0, inTitle = false;
   let anchor: { href: string; label: string } | null = null;
 
@@ -160,7 +174,8 @@ export function htmlToPage(html: string, base: string): Page {
     try { u = new URL(href, base); } catch { return; }
     if (!/^https?:$/.test(u.protocol)) return;
     u.hash = '';
-    if (siteOf(u.href) !== site) text += ` (${u.href}) `;
+    if (siteOf(u.href) === site && /\.(pdf|docx)$/i.test(u.pathname)) documents.set(u.href, (label.replace(/\s+/g, ' ').trim() || decodeName(u)).slice(0, 200));
+    else if (siteOf(u.href) !== site) text += ` (${u.href}) `;
     else if (label.trim() && !/\.(pdf|docx?|xlsx?|zip|jpe?g|png|gif|mp4)$/i.test(u.pathname) && !links.has(u.href)) links.set(u.href, label.replace(/\s+/g, ' ').trim().slice(0, 120));
   };
   parser.on('startTag', (t) => {
@@ -184,6 +199,6 @@ export function htmlToPage(html: string, base: string): Page {
   parser.end(html);
   return {
     url: base, title: title.replace(/\s+/g, ' ').trim().slice(0, 300),
-    text: text.replace(/[^\S\n]+/g, ' ').replace(/ ?\n[\s]*/g, '\n').trim(), links: [...links].map(([url, label]) => ({ url, label })),
+    text: text.replace(/[^\S\n]+/g, ' ').replace(/ ?\n[\s]*/g, '\n').trim(), links: [...links].map(([url, label]) => ({ url, label })), documents: [...documents].map(([url, label]) => ({ url, label })),
   };
 }

@@ -10,6 +10,7 @@ const Bars = ({ rows }: { rows: { id: string; label: string; count: number }[] }
 };
 
 export function DashboardPage() {
+  const can = useCan();
   const { t, money, dateTime } = useT();
   const l = useLabels();
   const query = useGet('/reports/dashboard');
@@ -27,6 +28,7 @@ export function DashboardPage() {
                 <p className="mt-3 text-xs text-stone-500">{t('weightedHelp')}</p>
               </Section>
               <Section title={t('topProspects')}>{d.topProspects.length ? <ul className="space-y-2.5">{d.topProspects.map((p: any) => <li key={p.id} className="flex justify-between gap-3 text-sm"><Link className="font-medium text-brand-700 hover:underline" to={`/prospects/${p.id}`}>{p.companyName}</Link><Score p={p} /></li>)}</ul> : <p className="text-sm text-stone-500">{t('none')}</p>}</Section>
+              {can('tenders:read') && <UpcomingTenders />}
               <Section title={t('byStage')}><Bars rows={d.byStage.map((s: any) => ({ id: s.id, label: l.stage(s), count: s.count }))} /></Section>
               <div className="space-y-5">
                 <Section title={t('upcoming')}>{d.upcomingTasks.length ? <ul className="space-y-2 text-sm">{d.upcomingTasks.map((k: any) => <li key={k.id} className="flex justify-between gap-3"><span>{k.prospectId ? <Link className="hover:underline" to={`/prospects/${k.prospectId}`}>{k.title}</Link> : k.title}</span><Due at={k.dueAt} text={k.dueAt && dateTime(k.dueAt)} /></li>)}</ul> : <p className="text-sm text-stone-500">{t('none')}</p>}</Section>
@@ -37,6 +39,12 @@ export function DashboardPage() {
       }}</Load>
     </>
   );
+}
+function UpcomingTenders() {
+  const { t, date } = useT();
+  const query = useGet<Page>('/tenders?status=new&pageSize=5');
+  return <Section title={t('tendersToDecide')} action={<Link className="text-sm text-brand-700 hover:underline" to="/tenders">{t('all')}</Link>}><Load query={query}>{(d) => (d.items.length ? <ul className="space-y-2.5 text-sm">{d.items.map((x) => (
+    <li key={x.id} className="flex justify-between gap-3"><Link className="font-medium text-brand-700 hover:underline" to={`/tenders/${x.id}`}><bdi>{x.title}</bdi></Link><Due at={x.deadlineOn && `${x.deadlineOn}T23:59:59`} text={x.deadlineOn ? date(x.deadlineOn) : t('noDeadline')} /></li>))}</ul> : <p className="text-sm text-stone-500">{t('none')}</p>)}</Load></Section>;
 }
 const Due = ({ at, text }: { at: string | null; text: string | null }) => <span className={`whitespace-nowrap ${at && new Date(at) < new Date() ? 'font-medium text-red-700' : 'text-stone-600'}`}>{text}</span>;
 

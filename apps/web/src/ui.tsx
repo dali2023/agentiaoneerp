@@ -140,3 +140,7 @@ export function useLabels() {
     options: (prefix: string, keys: readonly string[]) => keys.map((k): [string, string] => [k, t(`${prefix}_${k}` as Key)]),
   };
 }
+export const Note = ({ children }: { children: ReactNode }) => <div role="status" className="mb-4 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950">{children}</div>;
+export function Tabs({ value, options, onChange }: { value: string; options: [string, string][]; onChange: (v: string) => void }) {
+  return <div className="mb-4 flex flex-wrap gap-2">{options.map(([k, l]) => <button key={k} aria-pressed={value === k} className={`rounded-md border px-3 py-1.5 text-sm ${value === k ? 'border-brand-700 bg-brand-50 font-medium text-brand-900' : 'border-stone-300 bg-white'}`} onClick={() => onChange(k)}>{l}</button>)}</div>;
+}
