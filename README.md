@@ -8,7 +8,7 @@ Référence fonctionnelle : [`docs/cahier-des-charges-v1.md`](docs/cahier-des-ch
 | Lot | Contenu | État |
 | --- | --- | --- |
 | 1 | Multi-tenant, authentification, rôles, audit | Livré, sauf MFA et réinitialisation du mot de passe par email |
-| 2 | Entreprises, contacts, prospects, pipeline, tâches, tableau de bord | Livré, sauf pièces jointes et import/export |
+| 2 | Entreprises, contacts, prospects, pipeline, tâches, tableau de bord, leads entrants | Livré, sauf pièces jointes, export et import autre que les leads |
 | 3 | Recherche, sources, déduplication | Livré, sauf fusion de doublons et lecture des PDF |
 | 4 | Scoring et qualification | Livré, saisie humaine ou proposition de l'agent |
 | 5 | Orchestrateur et agents | Livré pour la recherche, l'enrichissement et le scoring ; assistant conversationnel à faire |
@@ -55,6 +55,19 @@ Portail surveillé ou saisie manuelle → fiche → documents → analyse → ex
 - **Décision** : l'application ne dépose jamais d'offre. Chaque décision est tracée avec le score et les exigences encore ouvertes à ce moment.
 - **Alertes** dans l'application : nouvel avis, analyse terminée, échéance à 7 puis 2 jours.
 - Le texte des dossiers est envoyé au fournisseur d'IA. Les fichiers sont conservés dans PostgreSQL : en tenir compte pour les sauvegardes.
+
+## Leads
+
+Un lead est un contact entrant, pas encore vérifié. Une fois qualifié, il est converti en entreprise, contact et prospect, avec une opportunité si besoin.
+
+- **Entrées** : formulaire public partagé par lien (accord du visiteur conservé, campagne `utm_*` retenue), import CSV, saisie manuelle. Une personne déjà en cours de traitement (même email ou téléphone) n'est pas dupliquée.
+- **Affectation** : la première règle remplie (canal, pays) s'applique, à tour de rôle entre ses responsables. Sans règle, les responsables des leads sont prévenus.
+- **Points** : positifs ou négatifs, réglables, avec le détail affiché sur chaque fiche. Ils ordonnent la liste et ne remplacent pas le score du prospect.
+- **Qualification** : liste de contrôle réglable ; les étapes obligatoires bloquent la conversion.
+- **Rappel** : une notification quand un lead reste sans réponse au-delà du délai choisi. Le worker doit tourner.
+- **Résultats** : par canal, par commercial et par formulaire.
+
+Le formulaire public ne s'intègre pas en iframe. Il accepte 10 envois par minute et par adresse, et 500 par jour.
 
 ## Emails et validation
 

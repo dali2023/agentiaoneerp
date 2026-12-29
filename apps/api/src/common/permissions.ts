@@ -7,6 +7,7 @@ export const PERMISSIONS = [
   'ai:run',        // lancer une mission et décider de ses propositions
   'ai:credentials', // fournisseur d'IA et clé
   'ai:manage',     // sources autorisées, profil et quota
+  'leads:manage',    // formulaires, règles d'affectation, points et liste de contrôle
   'tenders:read',
   'tenders:write',   // créer, déposer des documents, analyser, vérifier les exigences
   'tenders:decide',  // répondre ou non
@@ -21,8 +22,8 @@ const SELL: Permission[] = ['users:read', 'companies:read', 'companies:write', '
 /** Rôles copiés dans chaque nouvelle organisation. Le Super Admin SaaS vit hors tenant. */
 export const DEFAULT_ROLES = {
   tenant_admin: [...PERMISSIONS],
-  sales_director: [...SELL, 'crm:read_all', 'crm:assign', 'scoring:manage', 'markets:manage', 'audit:read', 'ai:manage', 'messages:approve', 'tenders:decide'],
-  sales_manager: [...SELL, 'crm:read_all', 'crm:assign', 'markets:manage', 'ai:manage', 'messages:approve', 'tenders:decide'],
+  sales_director: [...SELL, 'crm:read_all', 'crm:assign', 'scoring:manage', 'markets:manage', 'audit:read', 'ai:manage', 'messages:approve', 'tenders:decide', 'leads:manage'],
+  sales_manager: [...SELL, 'crm:read_all', 'crm:assign', 'markets:manage', 'ai:manage', 'messages:approve', 'tenders:decide', 'leads:manage'],
   sales_rep: SELL,
   intelligence_analyst: [...SELL, 'crm:read_all', 'markets:manage', 'ai:manage'],
   approver: [...READ, 'messages:approve', 'tenders:decide'],

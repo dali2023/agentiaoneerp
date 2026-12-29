@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, qs, useCan, useGet, type Page } from '../api';
-import { useT } from '../i18n';
+import { useT, type Key } from '../i18n';
 import { DataTable, ErrorNote, Form, Header, Input, Load, Modal, Score, SearchBox, Section, Select, Textarea, useAction, useFilters, useLabels } from '../ui';
 
 const Bars = ({ rows }: { rows: { id: string; label: string; count: number }[] }) => {
@@ -28,6 +28,7 @@ export function DashboardPage() {
                 <p className="mt-3 text-xs text-stone-500">{t('weightedHelp')}</p>
               </Section>
               <Section title={t('topProspects')}>{d.topProspects.length ? <ul className="space-y-2.5">{d.topProspects.map((p: any) => <li key={p.id} className="flex justify-between gap-3 text-sm"><Link className="font-medium text-brand-700 hover:underline" to={`/prospects/${p.id}`}>{p.companyName}</Link><Score p={p} /></li>)}</ul> : <p className="text-sm text-stone-500">{t('none')}</p>}</Section>
+              {can('crm:read') && <LeadsToHandle />}
               {can('tenders:read') && <UpcomingTenders />}
               <Section title={t('byStage')}><Bars rows={d.byStage.map((s: any) => ({ id: s.id, label: l.stage(s), count: s.count }))} /></Section>
               <div className="space-y-5">
@@ -40,6 +41,13 @@ export function DashboardPage() {
     </>
   );
 }
+function LeadsToHandle() {
+  const { t } = useT();
+  const query = useGet<Page>('/leads?status=new&pageSize=5');
+  return <Section title={t('leadsToHandle')} action={<Link className="text-sm text-brand-700 hover:underline" to="/leads">{t('all')}</Link>}><Load query={query}>{(d) => (d.items.length ? <ul className="space-y-2.5 text-sm">{d.items.map((x) => (
+    <li key={x.id} className="flex justify-between gap-3"><Link className="min-w-0 text-brand-700 hover:underline" to={`/leads/${x.id}`}><bdi>{x.companyName ? `${x.fullName}, ${x.companyName}` : x.fullName}</bdi></Link><span className="whitespace-nowrap text-stone-600">{t(`ch_${x.channel}` as Key)}</span></li>))}</ul> : <p className="text-sm text-stone-500">{t('none')}</p>)}</Load></Section>;
+}
+
 function UpcomingTenders() {
   const { t, date } = useT();
   const query = useGet<Page>('/tenders?status=new&pageSize=5');

@@ -18,6 +18,7 @@ import { AiController, DataSourcesController } from './modules/ai.controller.js'
 import { AuthController, PlatformController } from './modules/auth.controller.js';
 import { CompaniesController, ContactsController } from './modules/companies.controller.js';
 import { ApprovalsController, EmailSettingsController, FollowUpsController, MessagesController, UnsubscribeController } from './modules/messages.controller.js';
+import { LeadFormsController, LeadRulesController, LeadsController, PublicFormController } from './modules/leads.controller.js';
 import { MonitoringController, NotificationsController, TendersController } from './modules/tenders.controller.js';
 import { ActivitiesController, OpportunitiesController, ProspectsController, ReportsController, TasksController } from './modules/crm.controller.js';
 
@@ -32,7 +33,8 @@ class HealthController {
   imports: [ThrottlerModule.forRoot([{ ttl: 60_000, limit: 600 }])],
   controllers: [HealthController, AuthController, PlatformController, UsersController, ReferenceController, CompaniesController, ContactsController,
     ProspectsController, ActivitiesController, OpportunitiesController, TasksController, ReportsController, DataSourcesController, AiController,
-    MessagesController, ApprovalsController, EmailSettingsController, FollowUpsController, UnsubscribeController, TendersController, MonitoringController, NotificationsController],
+    MessagesController, ApprovalsController, EmailSettingsController, FollowUpsController, UnsubscribeController, TendersController, MonitoringController, NotificationsController,
+    LeadsController, LeadFormsController, LeadRulesController, PublicFormController],
   providers: [Db, JobQueue, { provide: APP_GUARD, useClass: ThrottlerGuard }, { provide: APP_GUARD, useClass: AccessGuard }, { provide: APP_FILTER, useClass: ErrorFilter }],
 })
 class AppModule {}
@@ -51,6 +53,7 @@ export async function createApp(): Promise<NestExpressApplication> {
     });
     next();
   });
+  app.useBodyParser('json', { limit: '1mb' }); // import de leads par lots
   app.use(helmet());
   app.use(cookieParser());
   app.setGlobalPrefix('api/v1');

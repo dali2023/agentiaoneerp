@@ -79,7 +79,7 @@ export class TendersController {
   get(@CurrentAuth() auth: Auth, @Id() id: string) {
     return this.db.tenant(auth.tenantId, async (tx) => ({
       ...found(await tx.one('SELECT t.*, u.full_name AS assigned_name, r.name AS rule_name FROM tenders t LEFT JOIN users u ON u.id = t.assigned_to LEFT JOIN monitoring_rules r ON r.id = t.rule_id WHERE t.id = $1', [id])),
-      documents: await tx.many(`SELECT ${DOCS} FROM tender_documents WHERE tender_id = $1 ORDER BY created_at, id`, [id]),
+      documents: await tx.many(`SELECT ${DOCS} FROM tender_documents WHERE tender_id = $1 ORDER BY created_at, origin DESC, file_name, id`, [id]),
       requirements: await tx.many(`SELECT q.*, d.file_name, u.full_name AS checked_name FROM tender_requirements q LEFT JOIN tender_documents d ON d.id = q.document_id LEFT JOIN users u ON u.id = q.checked_by
         WHERE q.tender_id = $1 ORDER BY q.mandatory DESC, q.position, q.created_at, q.id`, [id]),
       decisions: await tx.many('SELECT d.*, u.full_name AS decided_name FROM tender_decisions d JOIN users u ON u.id = d.decided_by WHERE d.tender_id = $1 ORDER BY d.created_at DESC', [id]),

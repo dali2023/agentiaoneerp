@@ -236,6 +236,6 @@ describe('REC-017 : audit et conventions API', () => {
       const res = await fetch(base + path.replace('{id}', tenantA).replace('{provider}', 'openai'), { method: m.toUpperCase() });
       if (res.status !== 401) open.push(`${m} ${path}`);
     }
-    expect(open.sort()).toEqual(['get /api/v1/health', 'get /api/v1/unsubscribe/{token}', 'post /api/v1/auth/login', 'post /api/v1/auth/logout', 'post /api/v1/platform/login', 'post /api/v1/unsubscribe/{token}']);
+    expect(open.sort()).toEqual(['get /api/v1/forms/{key}', 'get /api/v1/health', 'get /api/v1/unsubscribe/{token}', 'post /api/v1/auth/login', 'post /api/v1/auth/logout', 'post /api/v1/forms/{key}', 'post /api/v1/platform/login', 'post /api/v1/unsubscribe/{token}']);
   });
 });

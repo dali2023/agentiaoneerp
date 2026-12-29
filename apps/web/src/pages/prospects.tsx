@@ -95,6 +95,7 @@ export function ProspectPage() {
               </Section>
               <Section title={t('needs')}><p className="whitespace-pre-line text-sm">{p.needs ?? <span className="text-stone-500">{t('unknown')}</span>}</p></Section>
               <Section title={t('information')} action={<Link className="text-sm text-brand-700 underline" to={`/companies/${p.companyId}`}>{t('company')}</Link>}><CompanyInfo c={p.company} /></Section>
+              {p.leads.length > 0 && <Section title={t('leadOrigin')}><ul className="space-y-1 text-sm">{p.leads.map((x: any) => <li key={x.id}><Link className="text-brand-700 hover:underline" to={`/leads/${x.id}`}><bdi>{x.fullName}</bdi></Link> · {t(`ch_${x.channel}` as Key)}</li>)}</ul></Section>}
             </div>
             <div className="space-y-5">
               <Section title={t('opportunities')}>{p.opportunities.length ? <ul className="divide-y divide-stone-100">{p.opportunities.map((o: any) => <li key={o.id} className="flex justify-between gap-3 py-2 text-sm first:pt-0 last:pb-0"><span><b className="font-medium">{o.title}</b><br /><span className="text-stone-600">{l.stage({ key: o.stageKey, name: o.stageName })}</span></span><span className="whitespace-nowrap">{o.amount === null ? t('noAmount') : money(o.amount, o.currency)}</span></li>)}</ul> : <p className="text-sm text-stone-500">{t('none')}</p>}</Section>

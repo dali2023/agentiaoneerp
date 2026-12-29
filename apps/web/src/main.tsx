@@ -10,6 +10,7 @@ import { CompaniesPage, CompanyPage } from './pages/companies';
 import { DashboardPage, PipelinePage, TasksPage } from './pages/crm';
 import { ApprovalsPage, EmailSettingsPage, MessagePage, MessagesPage } from './pages/messages';
 import { NotificationsPage, TenderPage, TendersPage, WatchPage } from './pages/tenders';
+import { LeadPage, LeadSettingsPage, LeadsPage } from './pages/leads';
 import { MissionPage, MissionsPage, SourcesPage } from './pages/research';
 import { ProspectPage, ProspectsPage } from './pages/prospects';
 import { Form, Input, useAction } from './ui';
@@ -46,9 +47,9 @@ function Login() {
 }
 
 const NAV: [string, Key, string][] = [
-  ['/', 'dashboard', 'reports:read'], ['/prospects', 'prospects', 'crm:read'], ['/pipeline', 'pipeline', 'crm:read'], ['/tasks', 'tasks', 'crm:read'],
+  ['/', 'dashboard', 'reports:read'], ['/leads', 'leads', 'crm:read'], ['/prospects', 'prospects', 'crm:read'], ['/pipeline', 'pipeline', 'crm:read'], ['/tasks', 'tasks', 'crm:read'],
   ['/tenders', 'tenders', 'tenders:read'], ['/watch', 'watches', 'ai:manage'], ['/messages', 'messages', 'crm:read'], ['/approvals', 'approvals', 'messages:approve'], ['/research', 'research', 'ai:run'], ['/companies', 'companies', 'companies:read'],
-  ['/sources', 'sources', 'ai:manage'], ['/email', 'emailSettings', 'messages:manage'], ['/scoring', 'settings', 'scoring:manage'], ['/users', 'users', 'users:manage'], ['/audit', 'audit', 'audit:read'],
+  ['/lead-settings', 'leadSettings', 'leads:manage'], ['/sources', 'sources', 'ai:manage'], ['/email', 'emailSettings', 'messages:manage'], ['/scoring', 'settings', 'scoring:manage'], ['/users', 'users', 'users:manage'], ['/audit', 'audit', 'audit:read'],
 ];
 
 function Shell() {
@@ -76,6 +77,7 @@ function Shell() {
       <main className="min-w-0 flex-1 p-4 md:p-8">
         <Routes>
           <Route path="/" element={<DashboardPage />} /><Route path="/prospects" element={<ProspectsPage />} /><Route path="/prospects/:id" element={<ProspectPage />} />
+          <Route path="/leads" element={<LeadsPage />} /><Route path="/leads/:id" element={<LeadPage />} /><Route path="/lead-settings" element={<LeadSettingsPage />} />
           <Route path="/pipeline" element={<PipelinePage />} /><Route path="/tasks" element={<TasksPage />} />
           <Route path="/companies" element={<CompaniesPage />} /><Route path="/companies/:id" element={<CompanyPage />} />
           <Route path="/research" element={<MissionsPage />} /><Route path="/research/:id" element={<MissionPage />} /><Route path="/sources" element={<SourcesPage />} />

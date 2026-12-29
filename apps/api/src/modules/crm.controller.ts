@@ -10,13 +10,13 @@ import { computeScore, CRITERIA } from './scoring.js';
 export const scope = (where: Where, auth: Auth, column: string) => (auth.permissions.has('crm:read_all') ? where : where.add(`${column} = ?`, auth.userId));
 
 /** Affectation demandée, ou soi-même par défaut ; affecter à autrui exige crm:assign. */
-function assignee(auth: Auth, requested: string | null | undefined): string | null {
+export function assignee(auth: Auth, requested: string | null | undefined): string | null {
   if (requested === undefined || requested === auth.userId) return auth.userId;
   if (!auth.permissions.has('crm:assign')) throw new ForbiddenException('Vous ne pouvez pas affecter à un autre utilisateur');
   return requested;
 }
 
-export async function visible(tx: Tx, auth: Auth, table: 'prospects' | 'opportunities' | 'tasks', id: string, lock = false) {
+export async function visible(tx: Tx, auth: Auth, table: 'prospects' | 'opportunities' | 'tasks' | 'leads', id: string, lock = false) {
   const where = scope(new Where().add('id = ?', id), auth, 'assigned_to');
   return found(await tx.one(`SELECT * FROM ${table} ${where.sql} ${lock ? 'FOR UPDATE' : ''}`, where.params));
 }
@@ -101,6 +101,7 @@ export class ProspectsController {
     return this.db.tenant(auth.tenantId, async (tx) => {
       const p = await visible(tx, auth, 'prospects', id);
       const opp = scope(new Where().add('o.prospect_id = ?', id), auth, 'o.assigned_to');
+      const lead = scope(new Where().add('l.prospect_id = ?', id), auth, 'l.assigned_to');
       return {
         ...p,
         company: await tx.one('SELECT * FROM companies WHERE id = $1', [p.companyId]),
@@ -108,6 +109,7 @@ export class ProspectsController {
         assignedName: (await tx.one('SELECT full_name FROM users WHERE id = $1', [p.assignedTo]))?.fullName ?? null,
         assessments: await tx.many('SELECT * FROM prospect_assessments WHERE prospect_id = $1', [id]),
         scores: await tx.many('SELECT * FROM prospect_scores WHERE prospect_id = $1 ORDER BY created_at DESC LIMIT 20', [id]),
+        leads: await tx.many(`SELECT l.id, l.full_name, l.channel FROM leads l ${lead.sql} ORDER BY l.created_at`, lead.params),
         opportunities: await tx.many(`SELECT o.*, s.key AS stage_key, s.name AS stage_name FROM opportunities o JOIN pipeline_stages s ON s.id = o.stage_id ${opp.sql} ORDER BY o.created_at DESC`, opp.params),
       };
     });

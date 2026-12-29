@@ -3,6 +3,7 @@ import { hash } from '@node-rs/argon2';
 import type { Db, Tx } from '../database/db.js';
 import { audit } from '../common/http.js';
 import { DEFAULT_ROLES, DEFAULT_STAGES } from '../common/permissions.js';
+import { DEFAULT_CHECKLIST, DEFAULT_POINTS } from '../leads/leads.js';
 import { DEFAULT_WEIGHTS } from './scoring.js';
 
 export interface NewTenant { name: string; slug: string; language: string; admin: { email: string; fullName: string; password: string } }
@@ -36,6 +37,7 @@ export function provisionTenant(db: Db, input: NewTenant, requestId: string): Pr
     await tx.many('INSERT INTO scoring_configs (tenant_id, weights) VALUES ($1,$2)', [id, JSON.stringify(DEFAULT_WEIGHTS)]);
     await tx.many('INSERT INTO ai_settings (tenant_id) VALUES ($1)', [id]);
     await tx.many('INSERT INTO email_settings (tenant_id) VALUES ($1)', [id]);
+    await tx.many('INSERT INTO lead_settings (tenant_id, points, checklist) VALUES ($1,$2,$3)', [id, JSON.stringify(DEFAULT_POINTS), JSON.stringify(DEFAULT_CHECKLIST)]);
     const adminId = await insertUser(tx, id, { ...input.admin, language: input.language, roles: ['tenant_admin'] });
     await audit(tx, { tenantId: id, userId: null, requestId }, 'tenant.create', 'tenant', id, { slug: input.slug });
     return { id, adminId };

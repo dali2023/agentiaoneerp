@@ -6,6 +6,8 @@ import type { Llm } from '../ai/llm.js';
 import { meteredLlm } from '../ai/metered.js';
 import { resolveLlm } from '../ai/providers.js';
 import type { Db, Tx } from '../database/db.js';
+import { notify } from '../common/notify.js';
+import { remindLateLeads, usersWith } from '../leads/leads.js';
 import { explainScore } from '../modules/scoring.js';
 import { assessFit, chunkPages, extractRequirements, MAX_CHUNKS, MAX_REQUIREMENTS, pickNotices, readNotice, type Requirement, requirementKey, type SourcePage, TENDER_CRITERIA, TENDER_WEIGHTS } from './agents.js';
 import { DocumentError, extractDocument, MAX_DOC_BYTES, sniff } from './extract.js';
@@ -21,12 +23,8 @@ const report = (msg: string, id: string, e: unknown) => { if (!codeOf(e)) consol
 /** Jour courant à l'extrémité ouest du monde : un avis n'est dit expiré que lorsqu'il l'est partout. */
 export const lastOpenDay = () => new Date(Date.now() - 12 * 3600_000).toISOString().slice(0, 10);
 
-/** dedupe_key : la même alerte n'arrive qu'une fois à chaque personne. */
-export const notify = (tx: Tx, tenantId: string, userIds: string[], type: string, dedupe: string, data: object) => tx.many(
-  'INSERT INTO notifications (tenant_id, user_id, type, dedupe_key, data) SELECT $1, u, $3, $4, $5 FROM unnest($2::uuid[]) u ON CONFLICT DO NOTHING', [tenantId, userIds, type, dedupe, JSON.stringify(data)]);
 /** Personnes qui traitent les appels d'offres. */
-const handlers = async (tx: Tx) => (await tx.many(
-  "SELECT DISTINCT u.id FROM users u JOIN user_roles r ON r.user_id = u.id JOIN role_permissions p ON p.role_id = r.role_id AND p.permission = 'tenders:write' WHERE u.is_active")).map((u) => u.id as string);
+const handlers = (tx: Tx) => usersWith(tx, 'tenders:write');
 
 async function modelFor(db: Db, tenantId: string, ref: { tenderId?: string; ruleId?: string }, retryMs?: number): Promise<Llm> {
   const cfg = await db.tenant(tenantId, (tx) => resolveLlm(tx));
@@ -235,7 +233,7 @@ async function readDocuments(db: Db, fetcher: PageFetcher, tenantId: string, ten
 /* ---------- Horloge ---------- */
 
 const REMINDERS = [7, 2];
-/** Toutes les cinq minutes : surveillances dues et échéances proches, organisation par organisation. */
+/** Toutes les cinq minutes : surveillances dues, échéances proches et leads sans réponse, organisation par organisation. */
 export async function tick(db: Db, watch: (job: WatchJob) => Promise<void>) {
   const tenants = await db.global((tx) => tx.many("SELECT id FROM platform_list_tenants() WHERE status = 'active'"));
   for (const { id: tenantId } of tenants) {
@@ -249,6 +247,7 @@ export async function tick(db: Db, watch: (job: WatchJob) => Promise<void>) {
           const step = REMINDERS.filter((d) => t.days <= d).at(-1)!; // clé avec la date : une échéance reportée prévient de nouveau
           await notify(tx, tenantId, t.assignedTo ? [t.assignedTo] : people, 'tender_deadline', `deadline:${t.id}:${t.deadlineOn}:${step}`, { tenderId: t.id, title: t.title, deadlineOn: t.deadlineOn });
         }
+        await remindLateLeads(tx, tenantId);
         return tx.many("UPDATE monitoring_rules SET status = 'queued', status_at = now(), next_run_at = now() + make_interval(hours => frequency_hours) WHERE is_active AND status = 'idle' AND next_run_at <= now() RETURNING id");
       });
       for (const r of due) try { await watch({ tenantId, ruleId: r.id }); } catch (e) { report('watch_enqueue', r.id, e); await releaseRule(db, tenantId, r.id, 'queue_unavailable'); }
