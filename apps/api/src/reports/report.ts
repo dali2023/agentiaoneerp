@@ -131,7 +131,7 @@ export async function buildReport(tx: Tx, viewer: Viewer, o: ReportOptions) {
   async function breakdowns() {
     const names = Object.fromEntries((await tx.many('SELECT id, full_name FROM users')).map((u) => [u.id, u.fullName]));
     const lost = scoped('o.assigned_to').add("s.kind = 'lost' AND o.closed_at >= ? AND o.closed_at < ?", b.from, b.to);
-    const reasons = await tx.many(`SELECT min(trim(o.loss_reason)) AS reason, count(*)::int AS count FROM ${OPPS} ${lost.sql} GROUP BY lower(trim(o.loss_reason)) ORDER BY 2 DESC, 1`, lost.params);
+    const reasons = await tx.many(`SELECT (array_agg(trim(o.loss_reason) ORDER BY o.closed_at, o.id))[1] AS reason, count(*)::int AS count FROM ${OPPS} ${lost.sql} GROUP BY lower(trim(o.loss_reason)) ORDER BY 2 DESC, 1`, lost.params);
     const open = scoped('o.assigned_to');
     return {
       trend: await trend(),
