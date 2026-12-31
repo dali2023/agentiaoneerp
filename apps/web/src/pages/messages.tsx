@@ -8,6 +8,26 @@ const LANGS: [string, string][] = [['fr', 'Français'], ['ar', 'العربية']
 const BUSY = ['drafting', 'approved', 'sending'];
 const TONE: Record<string, string> = { sent: 'text-brand-700', pending: 'text-amber-800', approved: 'text-brand-700', failed: 'text-red-700', uncertain: 'text-red-700', rejected: 'text-red-700' };
 export const MessageStatus = ({ s }: { s: string }) => { const { t } = useT(); return <span className={`font-medium ${TONE[s] ?? 'text-stone-600'}`}>{t(`mg_${s}` as Key)}</span>; };
+const REPLY_TONE: Record<string, string> = { reply: 'text-brand-700', stop: 'text-red-700', bounce: 'text-red-700' };
+const ReplyKind = ({ k }: { k: string }) => { const { t } = useT(); return <span className={`font-medium ${REPLY_TONE[k] ?? 'text-stone-600'}`}>{t(`rp_${k}` as Key)}</span>; };
+function Reply({ r }: { r: any }) {
+  const { t, dateTime } = useT();
+  return (
+    <div className="text-sm">
+      <p><ReplyKind k={r.kind} /> · <bdi>{dateTime(r.receivedAt)}</bdi></p>
+      {r.kind !== 'bounce' && <p className="text-xs text-stone-500">{r.fromName && <bdi>{r.fromName} </bdi>}<bdi dir="ltr">{r.fromAddress}</bdi>{r.matchedBy === 'address' && <> · {t('matchedByAddress')}</>}</p>}
+      {r.subject && <p className="mt-1 font-medium"><bdi>{r.subject}</bdi></p>}
+      {r.body && <p dir="auto" className="mt-1 whitespace-pre-line [overflow-wrap:anywhere]">{r.body}</p>}
+      {r.attachments.length > 0 && <p className="mt-1 text-xs text-stone-600">{t('attachmentsInMailbox')} <bdi>{r.attachments.join(', ')}</bdi></p>}
+    </div>
+  );
+}
+function Replies() {
+  const { t } = useT();
+  const f = useFilters();
+  const query = useGet<Page>(`/email/replies${qs({ page: f.get('page') })}`);
+  return <Load query={query}>{(d) => d.items.length ? <div className="card max-w-3xl"><ul className="divide-y divide-stone-100">{d.items.map((r: any) => <li key={r.id} className="p-4"><p className="mb-1"><Link className="font-medium text-brand-700 hover:underline" to={`/messages/${r.messageId}`}>{r.companyName}</Link></p><Reply r={r} /></li>)}</ul><Pager data={d} filters={f} /></div> : <p className="text-sm text-stone-500">{t('noReplies')}</p>}</Load>;
+}
 const rtl = (lang: string) => (lang === 'ar' ? 'rtl' : 'ltr');
 
 /** Le message tel qu'il partira, signature et mention de désinscription comprises. */
@@ -20,7 +40,7 @@ function Mail({ s, lang }: { s: any; lang: string }) {
         <dt className="text-stone-600">{t('mailFrom')}</dt><dd className="break-words"><bdi>{s.from.name}</bdi> <bdi dir="ltr">{s.from.address}</bdi></dd>
         <dt className="text-stone-600">{t('mailSubject')}</dt><dd className="font-medium"><bdi>{s.subject}</bdi></dd>
       </dl>
-      <p dir={rtl(lang)} className="whitespace-pre-line break-words px-4 py-3 text-sm">{s.text}</p>
+      <p dir={rtl(lang)} className="whitespace-pre-line [overflow-wrap:anywhere] px-4 py-3 text-sm">{s.text}</p>
     </div>
   );
 }
@@ -70,13 +90,13 @@ export function MessagesPage() {
   const { t, dateTime } = useT();
   const f = useFilters();
   const tab = f.get('tab') || 'to_review';
-  const query = useGet<Page>(`/messages${qs({ status: tab === 'all' ? '' : tab, page: f.get('page') })}`, tab !== 'follow', (d) => !!d?.items.some((m) => BUSY.includes(m.status)));
+  const query = useGet<Page>(`/messages${qs({ status: tab === 'all' ? '' : tab, page: f.get('page') })}`, !['follow', 'replies'].includes(tab), (d) => !!d?.items.some((m) => BUSY.includes(m.status)));
   return (
     <>
       <Header title={t('messages')} />
-      <Tabs value={tab} onChange={(v) => f.set('tab', v)} options={[['to_review', t('tabDrafts')], ['pending', t('mg_pending')], ['outgoing', t('tabSent')], ['all', t('all')], ['follow', t('followUps')]]} />
-      {tab === 'follow' ? <FollowUps /> : <Load query={query}>{(d) => <DataTable head={[t('company'), t('recipient'), t('mailSubject'), t('status'), t('date')]} data={d} filters={f} row={(m) => (
-        <tr key={m.id}><td><Link className="font-medium text-brand-700 hover:underline" to={`/messages/${m.id}`}>{m.companyName}</Link></td><td>{m.contactName}</td><td><bdi>{m.subject || '…'}</bdi></td><td><MessageStatus s={m.status} /></td><td>{dateTime(m.sentAt ?? m.updatedAt)}</td></tr>)} />}</Load>}
+      <Tabs value={tab} onChange={(v) => f.set('tab', v)} options={[['to_review', t('tabDrafts')], ['pending', t('mg_pending')], ['outgoing', t('tabSent')], ['replies', t('replies')], ['all', t('all')], ['follow', t('followUps')]]} />
+      {tab === 'follow' ? <FollowUps /> : tab === 'replies' ? <Replies /> : <Load query={query}>{(d) => <DataTable head={[t('company'), t('recipient'), t('mailSubject'), t('status'), t('date')]} data={d} filters={f} row={(m) => (
+        <tr key={m.id}><td><Link className="font-medium text-brand-700 hover:underline" to={`/messages/${m.id}`}>{m.companyName}</Link></td><td>{m.contactName}</td><td><bdi>{m.subject || '…'}</bdi></td><td><MessageStatus s={m.status} />{m.reply && <> · <ReplyKind k={m.reply} /></>}</td><td>{dateTime(m.sentAt ?? m.updatedAt)}</td></tr>)} />}</Load>}
     </>
   );
 }
@@ -157,6 +177,7 @@ export function MessagePage() {
             </div>
             <div className="space-y-5">
               <Section title={t('recipient')}><p className="text-sm font-medium">{m.contact.fullName}</p><p className="text-sm text-stone-600">{m.contact.jobTitle}</p><p className="text-sm"><bdi dir="ltr">{m.contact.email ?? t('unknown')}</bdi></p>{m.leadId ? <p className="text-sm text-stone-600">{t(m.contact.consentAt ? 'consentGiven' : 'rr_no_consent')}</p> : <Verified status={m.contact.verificationStatus} />}{m.contact.sourceUrl && <p className="mt-1 text-sm"><ExternalLink href={m.contact.sourceUrl} /></p>}</Section>
+              {m.replies.length > 0 && <Section title={t('replies')}><ul className="space-y-4">{m.replies.map((r: any) => <li key={r.id}><Reply r={r} /></li>)}</ul></Section>}
               <Section title={t('decisions')}>{m.approvals.length ? <ol className="space-y-3 text-sm">{m.approvals.map((a: any) => <li key={a.id}><p className="font-medium">{t(`ap_${a.status}` as Key)}</p><p className="text-xs text-stone-500">{t('requestedBy')} <bdi>{a.requestedName}</bdi> · <bdi>{dateTime(a.createdAt)}</bdi>{a.decidedName && <><br />{t('decidedBy')} <bdi>{a.decidedName}</bdi> · <bdi>{dateTime(a.decidedAt)}</bdi></>}</p>{a.note && <p><bdi>{a.note}</bdi></p>}</li>)}</ol> : <p className="text-sm text-stone-500">{t('none')}</p>}</Section>
             </div>
           </div>
@@ -173,6 +194,7 @@ function ApprovalCard({ a }: { a: any }) {
     <li className="card space-y-4 p-4">
       <div><h2 className="font-medium">{t('actionEmail')} · <Link className="text-brand-700 hover:underline" to={a.leadId ? `/leads/${a.leadId}` : `/prospects/${a.prospectId}`}>{a.companyName}</Link></h2><p className="mt-0.5 text-sm text-stone-600">{t(`mk_${a.kind}` as Key)} · {t('requestedBy')} <bdi>{a.requestedName}</bdi> · <bdi>{dateTime(a.createdAt)}</bdi>{a.jobTitle && <> · <bdi>{a.jobTitle}</bdi></>}</p></div>
       <Risk a={a} />
+      {a.status === 'pending' && a.repliedAt && <Note>{t('repliedSince')} <bdi>{dateTime(a.repliedAt)}</bdi></Note>}
       <Mail s={a.snapshot} lang={/[\u0600-\u06ff]/.test(a.snapshot.text.slice(0, 40)) ? 'ar' : 'fr'} />
       <Evidence m={a} />
       {a.status === 'pending' ? <>
@@ -201,7 +223,39 @@ export function ApprovalsPage() {
 export function EmailSettingsPage() {
   const { t } = useT();
   const query = useGet('/email/settings');
-  return <><Header title={t('emailSettings')} /><div className="max-w-2xl"><Load query={query}>{(s) => <EmailForm s={s} />}</Load></div></>;
+  return <><Header title={t('emailSettings')} /><div className="max-w-2xl"><Load query={query}>{(s) => <EmailForm s={s} />}</Load><div className="mt-5"><Mailbox /></div></div></>;
+}
+function Mailbox() {
+  const { t } = useT();
+  const query = useGet('/email/mailbox');
+  return <Section title={t('mailbox')}><p className="mb-4 text-sm text-stone-600">{t('mailboxHelp')}</p><Load query={query}>{(s) => <MailboxForm key={s.updatedAt} s={s} />}</Load></Section>;
+}
+function MailboxForm({ s }: { s: any }) {
+  const { t, dateTime } = useT();
+  const [security, setSecurity] = useState<string>(s.security ?? 'tls');
+  const save = useAction((v: any) => api('PUT', '/email/mailbox', { ...v, security, port: Number(v.port) }));
+  const read = useAction(() => api('POST', '/email/mailbox/read'));
+  const remove = useAction(() => api('DELETE', '/email/mailbox'));
+  return (
+    <>
+      {!s.canStorePassword && <Note>{t('noStore')}</Note>}
+      {s.connected && <div className="mb-4 space-y-2 text-sm">
+        <p>{s.lastReadAt ? <>{t('lastRead')} <bdi>{dateTime(s.lastReadAt)}</bdi></> : t('neverRead')}</p>
+        {s.lastError && !read.data && <div role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-red-900"><p>{t(`w_${s.lastError}` as Key)}</p><p dir="ltr" className="mt-1 break-words text-start text-xs">{s.lastErrorDetail}</p></div>}
+        <div className="flex flex-wrap gap-2"><button className="btn-2" disabled={read.isPending} onClick={() => read.mutate(undefined)}>{t(read.isPending ? 'testing' : 'readNow')}</button><button className="btn-2" disabled={remove.isPending} onClick={() => { if (confirm(t('confirmDisconnect'))) remove.mutate(undefined); }}>{t('disconnect')}</button></div>
+        <ErrorNote error={read.error ?? remove.error} />
+        {read.data && (read.data.ok ? <p role="status" className="font-medium text-brand-700">{t('readDone')} {read.data.examined} · {t('replies')} : {read.data.replies} · {t('rp_auto')} : {read.data.auto} · {t('rp_bounce')} : {read.data.bounces}</p> : <div role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-red-900"><p>{t(`w_${read.data.code}` as Key)}</p><p dir="ltr" className="mt-1 break-words text-start text-xs">{read.data.detail}</p></div>)}
+      </div>}
+      <Form action={save} submit={t(s.connected ? 'save' : 'connect')} onSubmit={(v) => { read.reset(); save.mutate(v); }}>
+        <Input label={t('imapHost')} name="host" required dir="ltr" autoCapitalize="none" placeholder="imap.example.com" defaultValue={s.host} />
+        <div className="grid gap-4 sm:grid-cols-2"><Select label={t('smtpSecurity')} value={security} onChange={(e) => setSecurity(e.target.value)} options={[['tls', 'SSL/TLS (993)'], ['starttls', 'STARTTLS (143)'], ...(s.allowPlain ? [['none', t('noEncryption')] as [string, string]] : [])]} />
+          <Input key={security} label={t('port')} name="port" type="number" required dir="ltr" defaultValue={security === s.security && s.port ? s.port : security === 'tls' ? 993 : 143} /></div>
+        <Input label={t('imapUser')} name="username" required dir="ltr" autoComplete="off" defaultValue={s.username ?? s.repliesTo} />
+        <Input label={t('password')} name="password" type="password" dir="ltr" autoComplete="new-password" required={!s.connected} help={s.connected ? t('passwordKept') : t('imapPassword')} />
+        <Input label={t('folder')} name="folder" required dir="ltr" defaultValue={s.folder ?? 'INBOX'} />
+      </Form>
+    </>
+  );
 }
 function EmailForm({ s }: { s: any }) {
   const { t } = useT();

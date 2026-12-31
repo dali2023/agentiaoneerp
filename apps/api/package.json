@@ -29,8 +29,10 @@
     "cookie-parser": "^1.4.7",
     "fflate": "^0.8.4",
     "helmet": "^9.0.0",
+    "imapflow": "^2.15.3",
     "ioredis": "^6.2.0",
     "jose": "^6.3.1",
+    "mailparser": "^3.15.17",
     "nodemailer": "^11.4.1",
     "parse5-sax-parser": "^8.0.1",
     "pg": "^8.23.1",
@@ -45,6 +47,7 @@
   "devDependencies": {
     "@types/cookie-parser": "^1.4.10",
     "@types/express": "^5.0.6",
+    "@types/mailparser": "^3.9.0",
     "@types/multer": "^2.3.0",
     "@types/node": "^22.20.8",
     "@types/pg": "^8.23.1",

@@ -34,7 +34,7 @@ export async function gatherFacts(tx: Tx, m: any): Promise<{ facts: Fact[]; comp
   const push = (type: Fact['type'], text: string | null, url: string | null = null) => { if (text?.trim()) facts.push({ type, text: text.trim().slice(0, 2000), url }); };
   push('profile', r.businessProfile); push('instructions', m.instructions); push('need', r.needs); push('description', r.description, r.sourceUrl);
   for (const a of await tx.many("SELECT evidence, source_url FROM prospect_assessments WHERE prospect_id = $1 AND evidence IS NOT NULL ORDER BY criterion", [m.prospectId])) push('assessment', a.evidence, a.sourceUrl);
-  for (const a of await tx.many("SELECT type, content, occurred_at FROM activities WHERE prospect_id = $1 AND type <> 'stage_change' ORDER BY occurred_at DESC LIMIT 5", [m.prospectId])) {
+  for (const a of await tx.many("SELECT type, content, occurred_at FROM activities WHERE prospect_id = $1 AND type NOT IN ('stage_change','auto_reply','bounced') ORDER BY occurred_at DESC LIMIT 5", [m.prospectId])) {
     push('activity', `${a.occurredAt.toISOString().slice(0, 10)} (${a.type}) : ${hideContact(a.content, r.fullName).slice(0, 600)}`);
   }
   return { facts, company: r.name, jobTitle: r.jobTitle, contactName: r.fullName, llm: await resolveLlm(tx) };

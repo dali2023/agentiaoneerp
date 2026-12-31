@@ -8,6 +8,8 @@ import { createApp } from '../dist/app.js';
 import { Db } from '../dist/database/db.js';
 import { runSend } from '../dist/messages/jobs.js';
 import { fillTemplate, unknownVariables } from '../dist/leads/sequences.js';
+import { asksToStop, ourIds, ownText, readBounce, readInbox } from '../dist/messages/inbox.js';
+import { type FakeBox, startImap } from './imap-server.js';
 import { tick } from '../dist/tenders/jobs.js';
 import { provisionTenant } from '../dist/modules/provision.js';
 
@@ -20,6 +22,7 @@ const PW = 'motdepasse-de-test-1', SMTP_PW = 'secret-smtp-0123456789';
 type Mode = 'ok' | 'drop_after_data' | 'greylist_once' | 'refuse' | 'bad_auth';
 let app: INestApplication, base: string, db: any, worker: any, owner: pg.Client, smtp: TcpServer, llm: Server, port: number;
 let mode: Mode, mails: { to: string; data: string }[], commands: string[], prompts: any[], draft: any;
+let box: FakeBox;
 let tenant: string, admin: string, rep: string, approver: string, other: string;
 
 async function call(method: string, path: string, token: string, body?: unknown) {
@@ -57,6 +60,7 @@ async function until(id: string, ...states: string[]) {
 const decode = (raw: string) => Buffer.from(raw.replace(/=\r\n/g, '').replace(/=([0-9A-F]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16))), 'latin1').toString('utf8');
 
 beforeAll(async () => {
+  box = await startImap('secret-imap-0123');
   smtp = createServer((s) => {
     let buf = '', inData = false, to = '', tries = 0;
     s.on('error', () => {});
@@ -112,7 +116,7 @@ beforeAll(async () => {
   expect((await call('PUT', '/email/settings', admin, settings())).body).toEqual({ saved: true });
 });
 beforeEach(() => { mode = 'ok'; mails = []; commands = []; prompts = []; draft = { subject: 'ERP pour {{contact}}', body: 'Bonjour {{contact}},\n\nVotre projet 2027 nous intéresse.', rationale: 'Projet daté.', usedFacts: [0, 99] }; });
-afterAll(async () => { await worker?.close(); await app?.close(); await db?.onModuleDestroy(); await owner?.end(); smtp?.close(); llm?.close(); });
+afterAll(async () => { await worker?.close(); await app?.close(); await db?.onModuleDestroy(); await owner?.end(); smtp?.close(); llm?.close(); box?.server.close(); });
 
 test('REC-010 : rien ne part sans approbation ; approuvé, le message exact part une fois et le CRM est à jour', async () => {
   const { m, a, p, k } = await submitted();
@@ -416,4 +420,96 @@ test('email isolé à un lead, conversion, et effacement sans trace personnelle'
   const left = (await owner.query('SELECT m.*, a.snapshot, a.decided_by, a.content_hash FROM messages m JOIN approvals a ON a.message_id = m.id WHERE m.id = $1', [m.id])).rows[0];
   expect(left).toMatchObject({ subject: '', body: '', lead_id: null, snapshot: {} }); expect(left.decided_by).toBeTruthy();
   const link = /unsubscribe\/([\w.-]+)/.exec(a.snapshot.text)![1]; expect((await fetch(`${base}/api/v1/unsubscribe/${link}`)).status).toBe(404);
+});
+
+// ---- Lecture des réponses ----
+let uid = 100;
+const imapDate = (d: Date) => { const [, day, mon, y, h] = /^\w+, (\d+) (\w+) (\d+) ([\d:]+)/.exec(d.toUTCString())!; return `${day}-${mon}-${y} ${h} +0000`; };
+const arrive = (from: string, headers: Record<string, string>, body: string) => {
+  const n = ++uid;
+  box.mails.push({ uid: n, date: imapDate(new Date(Date.now() + 1000)), raw: Object.entries({ From: from, To: 'ventes@nous.example', Subject: 'Re: Votre projet', 'Message-ID': `<r${n}@client.example>`, 'Content-Type': 'text/plain; charset=utf-8', ...headers }).map(([k, v]) => `${k}: ${v}`).join('\r\n') + '\r\n\r\n' + body.replace(/\n/g, '\r\n') });
+};
+const mailbox = (o: object = {}) => ({ host: '127.0.0.1', port: box.port, security: 'none', username: 'ventes@nous.example', password: 'secret-imap-0123', ...o });
+/** Lead dont la première relance est partie. */
+async function contacted(steps = [T(0), T(3)]) {
+  const s = await sequence({ steps }), id = await newLead(); await enrolled(s, id); await clock();
+  const a = await pending(id); await decide(a); await until(a.messageId, 'sent');
+  return { id, a, s, email: (await leadOf(id)).email as string };
+}
+
+test('réponses : texte cité retiré, STOP reconnu, avis de non-remise lu', () => {
+  expect(ownText('Oui, jeudi.\n\nLe jeu. 31 déc. 2026 à 10:00, Équipe <v@x.example> a\nécrit :\n> Bonjour\n> Où en êtes-vous ?')).toBe('Oui, jeudi.');
+  expect(ownText('Le 31 déc. 2026, Équipe a écrit :\n> Bonjour\nRéponse en dessous')).toBe('Réponse en dessous');
+  expect(ownText('Merci\n\nDe : Équipe <v@x.example>\nEnvoyé : jeudi\nBonjour')).toBe('Merci');
+  expect(ownText('De : la part de Sami, merci')).toBe('De : la part de Sami, merci');
+  for (const t of ['STOP', 'Stop.', 'Désabonner', 'إيقاف', '« stop »\nmerci']) expect(asksToStop(t), t).toBe(true);
+  for (const t of ['Stop au papier, votre ERP nous intéresse', 'Nous arrêtons notre choix jeudi', '']) expect(asksToStop(t), t).toBe(false);
+  const id = '0b9c7d1e-1111-4222-8333-abcdefabcdef';
+  expect(ourIds(`<${id}@nous.example> <x@y>`)).toEqual([id]);
+  expect(readBounce(`Action: failed\r\nStatus: 5.1.1\r\nDiagnostic-Code: smtp; 550\r\n inconnu\r\n\r\nMessage-ID: <${id}@nous.example>`)).toEqual({ ids: [id], detail: 'smtp; 550 inconnu' });
+  expect(readBounce(`Action: delayed\r\nStatus: 4.4.1\r\nMessage-ID: <${id}@nous.example>`)).toBeNull();
+});
+
+test('réponses : réglage protégé, accès refusé signalé, mot de passe jamais montré', async () => {
+  expect((await call('PUT', '/email/mailbox', rep, mailbox())).status).toBe(403);
+  await call('PUT', '/email/mailbox', admin, mailbox({ password: 'mauvais-secret' }));
+  const r = (await call('POST', '/email/mailbox/read', admin)).body;
+  expect(r).toMatchObject({ ok: false, code: 'imap_auth' }); expect(JSON.stringify(r)).not.toContain('mauvais-secret');
+  expect((await call('GET', '/notifications', admin)).body.items[0].type).toBe('mailbox_error');
+  expect((await call('PUT', '/email/mailbox', admin, mailbox({ password: undefined, host: 'ailleurs.example' }))).body.error.code).toBe('password_required');
+  await call('PUT', '/email/mailbox', admin, mailbox({ folder: 'Absent' }));
+  const absent = (await call('POST', '/email/mailbox/read', admin)).body; expect(absent.code, JSON.stringify(absent) + box.commands).toBe('imap_folder');
+  await call('PUT', '/email/mailbox', admin, mailbox());
+  expect((await call('POST', '/email/mailbox/read', admin)).body).toEqual({ ok: true, examined: 0, replies: 0, auto: 0, bounces: 0 });
+  const s = (await call('GET', '/email/mailbox', admin)).body; expect(s).toMatchObject({ connected: true, lastError: null, repliesTo: 'ventes@nous.example' }); expect(JSON.stringify(s)).not.toMatch(/ciphertext|secret-imap/i);
+  expect((await call('GET', '/email/mailbox', other)).body.connected).toBe(false);
+});
+
+test('réponses : une réponse arrête la relance et arrive sur la fiche ; le reste de la boîte n’est ni lu ni gardé', async () => {
+  const { id, a, s, email } = await contacted(), before = (await leadOf(id)).points;
+  await elapse(id); await clock(); const next = await pending(id); expect(next).toBeTruthy(); // deuxième email déjà en attente
+  arrive('Banque <releve@banque.example>', { Subject: 'Relevé confidentiel' }, 'Solde secret 1234');
+  arrive('Collègue <rep@x.example>', { References: `<${a.id}@nous.example>` }, 'Je prends le relais');
+  arrive(`Nadia <${email}>`, { 'In-Reply-To': `<${a.id}@nous.example>` }, 'Oui, appelez-moi jeudi.\n\nLe jeu. 31 déc. 2026, Équipe a écrit :\n> Votre projet');
+  box.commands = [];
+  expect(await readInbox(db, tenant)).toEqual({ examined: 3, replies: 1, auto: 0, bounces: 0 });
+  const full = box.commands.filter((c) => /FETCH/.test(c) && !/HEADER/.test(c)); expect(full).toHaveLength(1); expect(full[0]).toContain(`FETCH ${uid} `);
+  expect(box.commands.some((c) => /EXAMINE/.test(c))).toBe(true); expect(box.commands.join()).not.toMatch(/STORE|SELECT|EXPUNGE|MOVE|COPY/);
+  const l = await leadOf(id);
+  expect(l.sequence).toMatchObject({ status: 'stopped', stopReason: 'replied' }); expect(l.points).toBe(before + 20); expect(l.events.find((e: any) => e.type === 'replied').content).toBe('Re: Votre projet\n\nOui, appelez-moi jeudi.');
+  expect((await decide(next)).status).toBe(409);
+  expect((await call('GET', `/messages/${a.messageId}`, rep)).body.replies).toMatchObject([{ kind: 'reply', matchedBy: 'reference', body: 'Oui, appelez-moi jeudi.', fromName: 'Nadia' }]);
+  expect((await call('GET', '/notifications', rep)).body.items[0]).toMatchObject({ type: 'email_reply', data: { messageId: a.messageId } });
+  expect((await call('GET', '/email/replies', rep)).body.items[0]).toMatchObject({ body: 'Oui, appelez-moi jeudi.', leadId: id }); expect((await call('GET', '/email/replies', other)).body.total).toBe(0);
+  expect((await call('GET', '/lead-sequences', rep)).body.items.find((x: any) => x.id === s.id)).toMatchObject({ replied: 1 });
+  // Relue, y compris après une renumérotation de la boîte par le serveur : aucun doublon.
+  expect(await readInbox(db, tenant)).toMatchObject({ examined: 0 }); box.uidValidity++; expect(await readInbox(db, tenant)).toMatchObject({ examined: 3, replies: 0 });
+  expect((await owner.query("SELECT count(*)::int AS n FROM email_replies WHERE body ILIKE '%secret%' OR body ILIKE '%relais%'")).rows[0].n).toBe(0);
+  // Effacement du lead : ses réponses disparaissent aussi.
+  await call('DELETE', `/leads/${id}`, admin); expect((await owner.query('SELECT count(*)::int AS n FROM email_replies WHERE message_id = $1', [a.messageId])).rows[0].n).toBe(0);
+});
+
+test('réponses : absence, STOP, non-remise et adresse seule', async () => {
+  const away = await contacted(), stop = await contacted(), gone = await contacted(), plain = await contacted();
+  arrive(away.email, { 'In-Reply-To': `<${away.a.id}@nous.example>`, 'Auto-Submitted': 'auto-replied' }, 'Je suis absente jusqu’au 5.');
+  arrive(stop.email, { 'In-Reply-To': `<${stop.a.id}@nous.example>` }, 'STOP');
+  arrive('MAILER-DAEMON@relais.example', { Subject: 'Undelivered', 'Content-Type': 'multipart/report; report-type=delivery-status; boundary="b"' }, `--b\nContent-Type: message/delivery-status\n\nAction: failed\nStatus: 5.1.1\nDiagnostic-Code: smtp; 550 boite inconnue\n\n--b\nContent-Type: text/rfc822-headers\n\nMessage-ID: <${gone.a.id}@nous.example>\n--b--`);
+  arrive(plain.email, { 'Content-Type': 'text/html; charset=utf-8', Subject: 'Notre besoin' }, '<p>Envoyez une <b>offre</b></p><script>x()</script>');
+  arrive(plain.email, { Subject: 'Lettre', 'List-Id': '<news.client.example>' }, 'Publicité');
+  expect(await readInbox(db, tenant)).toMatchObject({ replies: 2, auto: 1, bounces: 1 });
+  expect((await leadOf(away.id)).sequence).toMatchObject({ status: 'active', step: 1 });
+  expect(await leadOf(stop.id)).toMatchObject({ optedOut: true, sequence: { status: 'stopped', stopReason: 'opted_out' } });
+  expect((await leadOf(gone.id)).sequence).toMatchObject({ status: 'stopped', stopReason: 'bounced' }); expect((await enrolled(gone.s, gone.id)).body.skipped[0].reason).toBe('bounced');
+  expect((await call('GET', `/messages?leadId=${gone.id}`, rep)).body.items[0].reply).toBe('bounce');
+  const r = (await call('GET', `/messages/${plain.a.messageId}`, rep)).body.replies; expect(r).toHaveLength(1); expect(r[0]).toMatchObject({ matchedBy: 'address', body: 'Envoyez une offre' });
+});
+
+test('réponses : prospect du CRM, prochaine action remontée', async () => {
+  const { a, p, k } = await submitted(); await decide(a); await until(a.messageId, 'sent');
+  const follow = (await call('POST', '/messages', rep, { prospectId: p.id, contactId: k.id, kind: 'follow_up', subject: 'Avez-vous lu ?', body: 'Bonjour, un avis ?' })).body; await call('POST', `/messages/${follow.id}/submit`, rep);
+  arrive(k.email, { References: `<autre@x> <${a.id}@nous.example>` }, 'Rappelez-moi.'); await readInbox(db, tenant);
+  const acts = (await call('GET', `/activities?prospectId=${p.id}`, rep)).body.items; expect(acts.map((x: any) => x.type)).toContain('email_received');
+  expect(Date.parse((await call('GET', `/prospects/${p.id}`, rep)).body.nextActionAt)).toBeLessThanOrEqual(Date.now() + 1000);
+  expect((await call('GET', '/approvals?pageSize=100', approver)).body.items.find((x: any) => x.messageId === follow.id).repliedAt).toBeTruthy();
+  expect((await call('DELETE', '/email/mailbox', admin)).status).toBe(204); expect(await readInbox(db, tenant)).toBeNull();
 });

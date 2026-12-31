@@ -2,10 +2,11 @@ import { Injectable, type OnModuleDestroy } from '@nestjs/common';
 import { type JobsOptions, Queue, Worker } from 'bullmq';
 import { config } from '../common/config.js';
 import { abandonJob, type MessageJob, runDraft, runSend } from '../messages/jobs.js';
+import { InboxError, readInbox } from '../messages/inbox.js';
 import { failAnalysis, releaseRule, runAnalysis, runWatch, type TenderJob, tick, type WatchJob } from '../tenders/jobs.js';
 import { failTask, type MissionDeps, runMission } from './mission.js';
 
-const MISSIONS = 'ai-missions', MESSAGES = 'messages', TENDERS = 'tenders', CLOCK = 'clock';
+const MISSIONS = 'ai-missions', MESSAGES = 'messages', TENDERS = 'tenders', INBOX = 'inbox', CLOCK = 'clock';
 interface Job { tenantId: string; taskId: string }
 
 @Injectable()
@@ -18,6 +19,7 @@ export class JobQueue implements OnModuleDestroy {
   draft(job: MessageJob) { return this.push(MESSAGES, 'draft', job, { jobId: `draft-${job.messageId}-${Date.now()}` }); }
   send(job: MessageJob & { approvalId: string }) { return this.push(MESSAGES, 'send', job, { jobId: `send-${job.approvalId}`, attempts: 5, backoff: { type: 'exponential', delay: this.sendRetryMs } }); }
 
+  readInbox(tenantId: string) { return this.push(INBOX, 'read', { tenantId }, { jobId: `inbox-${tenantId}`, removeOnComplete: true, removeOnFail: true }); }
   analyzeTender(job: TenderJob) { return this.push(TENDERS, 'analyze', job, { jobId: `analyze-${job.tenderId}-${Date.now()}` }); }
   watchTenders(job: WatchJob) { return this.push(TENDERS, 'watch', job, { jobId: `watch-${job.ruleId}-${Date.now()}` }); }
 
@@ -50,7 +52,9 @@ export function startWorker(deps: MissionDeps) {
   tenders.on('failed', (job) => {
     if (job) void (job.name === 'analyze' ? failAnalysis(deps.db, job.data.tenantId, job.data.tenderId, 'internal_error') : releaseRule(deps.db, job.data.tenantId, job.data.ruleId, 'internal_error')).catch(() => {});
   });
-  const all = [missions, messages, tenders];
+  // L'échec est enregistré dans les réglages de la boîte et affiché ; la lecture suivante reprend au même endroit.
+  const inbox = new Worker<{ tenantId: string }>(INBOX, async (job) => { await readInbox(deps.db, job.data.tenantId).catch((e) => { if (!(e instanceof InboxError)) throw e; }); }, { ...options, concurrency: 5 });
+  const all = [missions, messages, tenders, inbox];
   for (const w of all) w.on('error', onError);
   return { close: async () => { await Promise.all(all.map((w) => w.close())); } };
 }
@@ -59,7 +63,7 @@ export function startWorker(deps: MissionDeps) {
 export async function startClock(db: MissionDeps['db']) {
   const connection = { url: config().redisUrl!, maxRetriesPerRequest: null }, jobs = new JobQueue();
   const queue = new Queue(CLOCK, { connection });
-  const worker = new Worker(CLOCK, () => tick(db, (job) => jobs.watchTenders(job), (job) => jobs.draft(job)), { connection });
+  const worker = new Worker(CLOCK, () => tick(db, (job) => jobs.watchTenders(job), (job) => jobs.draft(job), (tenantId) => jobs.readInbox(tenantId)), { connection });
   const onError = (e: Error) => console.error(JSON.stringify({ level: 'error', msg: 'clock', error: e.message }));
   queue.on('error', onError); worker.on('error', onError);
   await queue.upsertJobScheduler('tick', { every: 5 * 60_000 }, { opts: { removeOnComplete: 10, removeOnFail: 100 } });

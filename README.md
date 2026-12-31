@@ -13,7 +13,7 @@ Référence fonctionnelle : [`docs/cahier-des-charges-v1.md`](docs/cahier-des-ch
 | 4 | Scoring et qualification | Livré, saisie humaine ou proposition de l'agent |
 | 5 | Orchestrateur et agents | Livré pour la recherche, l'enrichissement et le scoring ; assistant conversationnel à faire |
 | 6 | Veille et appels d'offres | Appels d'offres livrés ; veille générale (marché, réglementation, concurrents) à faire |
-| 7 | Validation humaine et communication | Livré pour les emails ; relances de leads par séquences comprises ; modèles pour les prospects et lecture des réponses à faire |
+| 7 | Validation humaine et communication | Livré pour les emails ; relances de leads par séquences comprises ; lecture des réponses par IMAP comprise ; modèles pour les prospects à faire |
 | 8 et 9 | ONE ERP, rapports avancés | À faire |
 
 Les marchés (`/markets`) sont disponibles par API, sans écran.
@@ -69,8 +69,8 @@ Un lead est un contact entrant, pas encore vérifié. Une fois qualifié, il est
 - **Relances** : séquences de 1 à 8 emails (texte fixe ou rédaction par l'IA), démarrées à la main ou automatiquement (nouveau lead, appel sans réponse).
   Chaque email est préparé à sa date, puis attend une approbation ; le délai suivant part de l'envoi réel. Un appel abouti, un rendez-vous, une réponse, une nouvelle demande,
   une désinscription, la conversion ou la mise à l'écart arrête la séquence et annule l'email non parti.
-  La messagerie n'est pas lue : une réponse reçue doit être notée sur la fiche. Aucun suivi d'ouverture ni de clic.
-- **Effacement** : supprimer un lead vide le contenu de ses emails. Il ne reste que l'approbation (qui, quand, empreinte).
+  Sans boîte de réception connectée, une réponse reçue doit être notée sur la fiche. Aucun suivi d'ouverture ni de clic.
+- **Effacement** : supprimer un lead vide le contenu de ses emails et supprime ses réponses. Il ne reste que l'approbation (qui, quand, empreinte).
 
 Le formulaire public ne s'intègre pas en iframe. Il accepte 10 envois par minute et par adresse, et 500 par jour.
 
@@ -87,7 +87,11 @@ Brouillon (IA ou manuel) → soumission → approbation → envoi SMTP → activ
 - **Pas de doublon.** Un refus passager est réessayé jusqu'à 5 fois. Si la connexion est coupée pendant la transmission, le message passe « à vérifier » et n'est jamais renvoyé seul.
 - **Risque** calculé par des règles : prix ou engagement, chiffre ou lien sans source, contact non confirmé, premier email.
 - **Désinscription** : par adresse, vérifiée à la soumission, à l'approbation et à l'envoi.
-- Authentification par mot de passe SMTP uniquement. OAuth, que certains hébergeurs exigent, n'est pas pris en charge.
+- **Réponses** : dans « Envoi d'emails », connecter la boîte qui les reçoit (IMAP, lecture seule, toutes les 5 minutes). Une réponse est reconnue par l'identifiant de notre email,
+  sinon par l'adresse à laquelle nous avons écrit dans les 90 jours. Seuls les en-têtes des autres messages sont examinés, et rien n'en est conservé ; un avis de non-remise est lu pour retrouver l'email concerné.
+  Une réponse arrête la relance, s'ajoute à la fiche et prévient le responsable. « STOP » vaut désinscription, un refus définitif de l'adresse arrête la relance, une réponse d'absence n'arrête rien.
+  Les pièces jointes ne sont pas téléchargées : leur nom est affiché.
+- Authentification par mot de passe uniquement, à l'envoi comme à la réception. OAuth, que Microsoft 365 exige, n'est pas pris en charge.
 
 ## Démarrer avec Docker
 

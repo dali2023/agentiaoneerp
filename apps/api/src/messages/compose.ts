@@ -4,6 +4,7 @@ import { fold } from '../ai/grounding.js';
 import { config } from '../common/config.js';
 import { type Auth, audit } from '../common/http.js';
 import type { Tx } from '../database/db.js';
+import { hasBounced } from './inbox.js';
 
 export type BlockCode = 'email_not_configured' | 'no_recipient' | 'opted_out' | 'empty_content' | 'placeholder_left';
 const BLOCKED: Record<BlockCode, string> = {
@@ -89,6 +90,7 @@ export async function assessRisk(tx: Tx, m: any, contact: any): Promise<{ risk: 
   if (m.aiGenerated && unsupported(text, m.facts).length) reasons.push('unsupported_facts');
   const high = reasons.length > 0;
   if (m.leadId) { if (!contact.consentAt) reasons.push('no_consent'); } else if (contact.verificationStatus !== 'confirmed') reasons.push('unverified_recipient');
+  if (await hasBounced(tx, contact.email)) reasons.push('bounced');
   if (!await tx.one("SELECT 1 AS x FROM messages WHERE (contact_id = $1 OR lead_id = $1) AND status = 'sent' LIMIT 1", [contact.id])) reasons.push('first_contact');
   return { risk: high ? 'high' : reasons.length ? 'medium' : 'low', reasons };
 }

@@ -14,6 +14,7 @@ import { Db, type Tx } from '../database/db.js';
 import { BlockedError, buildSnapshot, readUnsubscribeToken, recipientOf, submitMessage, supersede, unsupported } from '../messages/compose.js';
 import { recordSent, smtpConfig, smtpContext } from '../messages/jobs.js';
 import { stopSequence } from '../leads/sequences.js';
+import { IMAP_PORTS, imapContext, InboxError, readInbox } from '../messages/inbox.js';
 import { ALLOWED_PORTS, MailError, sendMail } from '../messages/smtp.js';
 import { emailField } from './auth.controller.js';
 import { scope, visible } from './crm.controller.js';
@@ -41,9 +42,14 @@ const settingsBody = z.strictObject({
   dailyLimit: z.number().int().min(0).max(2000), followUpDays: z.number().int().min(1).max(365), requireSecondPerson: z.boolean(),
 });
 
+const mailboxBody = z.strictObject({ host: settingsBody.shape.host, port: settingsBody.shape.port, security: settingsBody.shape.security, username: line(254), password: z.string().min(1).max(500).nullable().optional(), folder: line(200).default('INBOX') });
+
 const PEOPLE = 'LEFT JOIN prospects p ON p.id = m.prospect_id LEFT JOIN companies c ON c.id = p.company_id LEFT JOIN contacts k ON k.id = m.contact_id LEFT JOIN leads l ON l.id = m.lead_id';
 const FROM = `messages m ${PEOPLE} LEFT JOIN users u ON u.id = m.created_by`;
 const OWNER = 'coalesce(p.assigned_to, l.assigned_to)', COMPANY = 'coalesce(c.name, l.company_name, l.full_name) AS company_name';
+/** La personne a répondu à un autre email depuis que celui-ci attend. */
+const NEW_REPLY = "(SELECT max(r.received_at) FROM email_replies r JOIN messages o ON o.id = r.message_id WHERE r.kind = 'reply' AND r.created_at > a.created_at AND (o.contact_id = m.contact_id OR o.lead_id = m.lead_id)) AS replied_at";
+const LAST_REPLY = "(SELECT r.kind FROM email_replies r WHERE r.message_id = m.id ORDER BY r.kind = 'auto', r.received_at DESC LIMIT 1) AS reply";
 /** Un message sans prospect ni lead est celui d'un lead effacé : il ne reste que sa trace d'approbation. */
 const kept = () => new Where().add('num_nonnulls(m.prospect_id, m.lead_id) = 1');
 
@@ -73,7 +79,7 @@ export class MessagesController {
     if (q.prospectId) where.add('(m.prospect_id = ? OR l.prospect_id = ?)', q.prospectId, q.prospectId); // avec les emails échangés avant la conversion
     if (q.leadId) where.add('m.lead_id = ?', q.leadId);
     return this.db.tenant(auth.tenantId, (tx) => paginate(tx, {
-      select: `m.id, m.prospect_id, m.lead_id, m.kind, m.language, m.subject, m.status, m.error_code, m.ai_generated, m.sent_at, m.updated_at, ${COMPANY}, coalesce(k.full_name, l.full_name) AS contact_name, u.full_name AS created_name`,
+      select: `m.id, m.prospect_id, m.lead_id, m.kind, m.language, m.subject, m.status, m.error_code, m.ai_generated, m.sent_at, m.updated_at, ${LAST_REPLY}, ${COMPANY}, coalesce(k.full_name, l.full_name) AS contact_name, u.full_name AS created_name`,
       from: FROM, where, orderBy: 'm.updated_at DESC, m.id', ...q,
     }));
   }
@@ -88,6 +94,7 @@ export class MessagesController {
         ...m, preview, blocked, unsupported: m.aiGenerated ? unsupported(`${m.subject}\n${m.body}`, m.facts) : [],
         companyName: (await tx.one(`SELECT ${COMPANY} FROM messages m ${PEOPLE} WHERE m.id = $1`, [id])).companyName,
         contact: await recipientOf(tx, m),
+        replies: await tx.many('SELECT id, kind, matched_by, from_address, from_name, subject, body, attachments, received_at FROM email_replies WHERE message_id = $1 ORDER BY received_at', [id]),
         approvals: await tx.many(
           `SELECT a.*, r.full_name AS requested_name, d.full_name AS decided_name FROM approvals a JOIN users r ON r.id = a.requested_by LEFT JOIN users d ON d.id = a.decided_by
            WHERE a.message_id = $1 ORDER BY a.created_at DESC`, [id]),
@@ -126,7 +133,7 @@ export class MessagesController {
           `SELECT k.id FROM contacts k WHERE k.company_id = $1 AND k.email IS NOT NULL AND NOT EXISTS (SELECT 1 FROM email_optouts o WHERE o.email = lower(k.email))
            ORDER BY (SELECT max(m.sent_at) FROM messages m WHERE m.contact_id = k.id) DESC NULLS LAST, k.verification_status = 'confirmed' DESC, k.created_at LIMIT 1`, [p.companyId]);
         if (!k) { skipped.push({ prospectId, reason: 'no_recipient' }); continue; }
-        const known = await tx.one(`SELECT 1 AS x WHERE EXISTS (SELECT 1 FROM activities WHERE prospect_id = $1 AND type IN ('call','meeting','email'))
+        const known = await tx.one(`SELECT 1 AS x WHERE EXISTS (SELECT 1 FROM activities WHERE prospect_id = $1 AND type IN ('call','meeting','email','email_received'))
           OR EXISTS (SELECT 1 FROM opportunities o JOIN pipeline_stages g ON g.id = o.stage_id WHERE o.prospect_id = $1 AND g.key IN ('contacted','need_identified','meeting','proposal','negotiation'))`, [prospectId]);
         created.push((await this.insert(tx, auth, { ...b, prospectId, contactId: k.id, kind: known ? 'follow_up' : 'prospecting', useAi: true, subject: '', body: '' })).id);
       }
@@ -229,7 +236,7 @@ export class ApprovalsController {
     const where = scope(kept(), auth, OWNER);
     where.add(q.status === 'pending' ? "a.status = 'pending'" : 'a.decided_at IS NOT NULL');
     return this.db.tenant(auth.tenantId, (tx) => paginate(tx, {
-      select: `a.*, m.status AS message_status, m.kind, m.ai_generated, m.rationale, m.facts, m.used_facts, m.prospect_id, m.lead_id, ${COMPANY}, coalesce(k.job_title, l.job_title) AS job_title, r.full_name AS requested_name, d.full_name AS decided_name`,
+      select: `a.*, m.status AS message_status, m.kind, m.ai_generated, m.rationale, m.facts, m.used_facts, m.prospect_id, m.lead_id, ${COMPANY}, ${NEW_REPLY}, coalesce(k.job_title, l.job_title) AS job_title, r.full_name AS requested_name, d.full_name AS decided_name`,
       from: `approvals a JOIN messages m ON m.id = a.message_id ${PEOPLE} JOIN users r ON r.id = a.requested_by LEFT JOIN users d ON d.id = a.decided_by`,
       where, orderBy: q.status === 'pending' ? 'a.created_at, a.id' : 'a.decided_at DESC, a.id', ...q,
     }));
@@ -329,6 +336,63 @@ export class EmailSettingsController {
       return { ok: true, to: me.email };
     } catch (e) {
       if (e instanceof MailError) return { ok: false, code: e.code, detail: e.message };
+      throw e;
+    }
+  }
+
+  /** Réponses reçues, absences et non-remises, des plus récentes aux plus anciennes. */
+  @Get('email/replies') @Require('crm:read') @DocQuery(pageQuery)
+  replies(@CurrentAuth() auth: Auth, @ZQuery(pageQuery) q: z.infer<typeof pageQuery>) {
+    const where = scope(kept(), auth, OWNER);
+    return this.db.tenant(auth.tenantId, (tx) => paginate(tx, {
+      select: `r.id, r.kind, r.matched_by, r.from_address, r.from_name, r.subject, r.body, r.attachments, r.received_at, r.message_id, m.lead_id, m.prospect_id, ${COMPANY}, coalesce(k.full_name, l.full_name) AS contact_name`,
+      from: `email_replies r JOIN messages m ON m.id = r.message_id ${PEOPLE}`, where, orderBy: 'r.received_at DESC, r.id', ...q }));
+  }
+
+  @Get('email/mailbox') @Require('messages:manage')
+  mailbox(@CurrentAuth() auth: Auth) {
+    return this.db.tenant(auth.tenantId, async (tx) => {
+      const { passwordCiphertext, tenantId: _, uidValidity: _v, lastUid: _u, readingSince: _r, ...s } = await tx.one('SELECT * FROM mailbox_settings') ?? {};
+      const own = await tx.one('SELECT from_email, reply_to FROM email_settings');
+      return { ...s, connected: !!passwordCiphertext, repliesTo: own.replyTo ?? own.fromEmail, canStorePassword: !!config().secretsKey, allowPlain: config().smtpAllowPrivateHosts };
+    });
+  }
+
+  @Put('email/mailbox') @Require('messages:manage') @DocBody(mailboxBody)
+  saveMailbox(@CurrentAuth() auth: Auth, @ZBody(mailboxBody) b: z.infer<typeof mailboxBody>) {
+    if (!config().smtpAllowPrivateHosts) {
+      if (b.security === 'none') throw new UnprocessableEntityException({ code: 'tls_required', message: 'Une connexion chiffrée est obligatoire' });
+      if (!IMAP_PORTS.includes(b.port)) throw new UnprocessableEntityException({ code: 'port_refused', message: `Port de lecture attendu : ${IMAP_PORTS.join(', ')}` });
+    }
+    if (b.password && !config().secretsKey) throw new ServiceUnavailableException({ code: 'secrets_not_configured', message: 'Le serveur ne peut pas encore chiffrer les mots de passe : SECRETS_KEY doit être définie' });
+    return this.db.tenant(auth.tenantId, async (tx) => {
+      const old = await tx.one('SELECT * FROM mailbox_settings FOR UPDATE');
+      const same = old && b.host === old.host && b.port === old.port && b.security === old.security && b.username === old.username;
+      if (!b.password && !same) throw new UnprocessableEntityException({ code: 'password_required', message: 'Ressaisissez le mot de passe de la boîte' });
+      await tx.many(`INSERT INTO mailbox_settings (tenant_id, host, port, security, username, password_ciphertext, folder) VALUES ($1,$2,$3,$4,$5,$6,$7)
+        ON CONFLICT (tenant_id) DO UPDATE SET host = $2, port = $3, security = $4, username = $5, password_ciphertext = $6, folder = $7, reading_since = NULL, last_error = NULL, last_error_detail = NULL,
+          last_uid = CASE WHEN $8 THEN mailbox_settings.last_uid END, updated_at = now()`,
+        [auth.tenantId, b.host, b.port, b.security, b.username, b.password ? encryptSecret(b.password, imapContext(auth.tenantId)) : old.passwordCiphertext, b.folder, !!same && b.folder === old.folder]);
+      const { password, ...rest } = b;
+      await audit(tx, auth, 'mailbox.update', null, null, { ...rest, passwordChanged: !!password });
+      return { saved: true };
+    });
+  }
+
+  @Delete('email/mailbox') @HttpCode(204) @Require('messages:manage')
+  removeMailbox(@CurrentAuth() auth: Auth) {
+    return this.db.tenant(auth.tenantId, async (tx) => { await tx.many('DELETE FROM mailbox_settings'); await audit(tx, auth, 'mailbox.delete', null, null); });
+  }
+
+  /** Lecture immédiate : sert aussi de test de connexion. */
+  @Post('email/mailbox/read') @HttpCode(200) @Require('messages:manage') @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  async readNow(@CurrentAuth() auth: Auth) {
+    try {
+      const r = await readInbox(this.db, auth.tenantId);
+      if (!r) throw conflict('mailbox_busy', 'Aucune boîte réglée, ou lecture déjà en cours');
+      return { ok: true, ...r };
+    } catch (e) {
+      if (e instanceof InboxError) return { ok: false, code: e.code, detail: e.message };
       throw e;
     }
   }

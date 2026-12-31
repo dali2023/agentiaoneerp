@@ -15,7 +15,7 @@ export interface Mail { from: { name: string; address: string }; to: { name: str
 export const ALLOWED_PORTS = [25, 465, 587, 2525];
 
 /** L'adresse vérifiée est celle qui est jointe : une organisation ne peut pas viser le réseau interne. */
-async function resolveHost(host: string): Promise<string> {
+export async function resolveHost(host: string): Promise<string> {
   if (config().smtpAllowPrivateHosts) return host;
   if (isIP(host)) { if (isPublicAddress(host)) return host; throw new MailError('smtp_host', 'adresse non publique'); }
   return new Promise((resolve, reject) => publicLookup(host, {}, (e, address) => {

@@ -2,6 +2,7 @@ import { audit } from '../common/http.js';
 import { notify } from '../common/notify.js';
 import type { Db, Tx } from '../database/db.js';
 import { BlockedError, submitMessage, supersede } from '../messages/compose.js';
+import { hasBounced } from '../messages/inbox.js';
 import { addEvent, usersWith } from './leads.js';
 
 export interface Step { delayDays: number; mode: 'template' | 'ai'; subject: string; body: string; instructions: string | null }
@@ -31,11 +32,12 @@ export async function stopSequence(tx: Tx, tenantId: string, leadId: string, rea
   return true;
 }
 
-export type Skip = 'closed' | 'no_email' | 'opted_out' | 'already_active';
+export type Skip = 'closed' | 'no_email' | 'bounced' | 'opted_out' | 'already_active';
 export async function enroll(tx: Tx, tenantId: string, lead: any, sequence: any, userId: string | null): Promise<Skip | null> {
   if (!['new', 'contacted'].includes(lead.status)) return 'closed';
   if (!lead.email) return 'no_email';
   if (await tx.one('SELECT 1 AS x FROM email_optouts WHERE email = lower($1)', [lead.email])) return 'opted_out';
+  if (await hasBounced(tx, lead.email)) return 'bounced';
   const e = await tx.one(`INSERT INTO lead_enrollments (tenant_id, sequence_id, lead_id, next_at, started_by) VALUES ($1,$2,$3,now() + make_interval(days => $4),$5)
     ON CONFLICT (tenant_id, lead_id) WHERE status = 'active' DO NOTHING RETURNING id`, [tenantId, sequence.id, lead.id, sequence.steps[0].delayDays, userId]);
   if (!e) return 'already_active';

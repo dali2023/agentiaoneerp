@@ -229,6 +229,7 @@ export class LeadsController {
       if (await tx.one("SELECT 1 AS x FROM messages WHERE lead_id = $1 AND status = 'sending'", [id])) throw new ConflictException('Un email est en cours d’envoi à ce lead : réessayez dans un instant');
       // Les approbations ne s'effacent pas : on garde qui a approuvé et l'empreinte, sans aucune donnée de la personne.
       await tx.many("UPDATE approvals SET snapshot = '{}', note = NULL WHERE message_id IN (SELECT id FROM messages WHERE lead_id = $1)", [id]);
+      await tx.many('DELETE FROM email_replies WHERE message_id IN (SELECT id FROM messages WHERE lead_id = $1)', [id]);
       await tx.many("UPDATE messages SET subject = '', body = '', instructions = NULL, rationale = NULL, facts = '[]', used_facts = '{}', error_detail = NULL, updated_at = now() WHERE lead_id = $1", [id]);
       await tx.many("DELETE FROM notifications WHERE data->>'messageId' IN (SELECT id::text FROM messages WHERE lead_id = $1)", [id]);
       await tx.one('DELETE FROM leads WHERE id = $1 RETURNING id', [id]);

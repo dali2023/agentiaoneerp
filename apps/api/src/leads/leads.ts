@@ -12,13 +12,13 @@ export const DEFAULT_POINTS: Points = { professional_email: 10, free_email: -5, 
 export interface CheckItem { key: string; label: string | null; required: boolean }
 export const DEFAULT_CHECKLIST: CheckItem[] = [{ key: 'need', label: null, required: true }, { key: 'decision_maker', label: null, required: false }, { key: 'budget', label: null, required: false }, { key: 'timing', label: null, required: false }];
 
-const FREE = /@(gmail|googlemail|yahoo|ymail|hotmail|outlook|live|msn|icloud|aol|proton|protonmail|gmx|topnet|planet|gnet|hexabyte|laposte|orange|free|wanadoo)\.[a-z.]+$/i;
+export const FREE_MAIL = /@(gmail|googlemail|yahoo|ymail|hotmail|outlook|live|msn|icloud|aol|proton|protonmail|gmx|topnet|planet|gnet|hexabyte|laposte|orange|free|wanadoo)\.[a-z.]+$/i;
 const REPEATED = ['resubmitted', 'replied', 'call', 'meeting', 'no_answer', 'not_interested'] as const;
 
 /** Score explicable : chaque signal, son nombre d'occurrences et ses points. Les tentatives répétées sont plafonnées à trois. */
 export function leadSignals(l: { channel: string; email: string | null; phone: string | null; companyName: string | null; message: string | null }, events: Record<string, number>, points: Points) {
   const n: Partial<Record<Signal, number>> = {
-    ...(l.email && { [FREE.test(l.email) ? 'free_email' : 'professional_email']: 1 }), ...(l.phone && { phone: 1 }), ...(l.companyName && { company: 1 }),
+    ...(l.email && { [FREE_MAIL.test(l.email) ? 'free_email' : 'professional_email']: 1 }), ...(l.phone && { phone: 1 }), ...(l.companyName && { company: 1 }),
     ...((l.message?.length ?? 0) >= 20 && { message: 1 }), ...(l.channel === 'referral' && { referral: 1 }),
   };
   for (const e of REPEATED) if (events[e]) n[e] = Math.min(3, events[e]!);
