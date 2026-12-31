@@ -4,7 +4,7 @@ import { api, useCan, useGet } from '../api';
 import { useT, type Key } from '../i18n';
 import { ErrorNote, Form, Input, Load, Modal, Note, Section, Select, Textarea, useAction, useLabels } from '../ui';
 
-const CHANNELS = ['website', 'ads', 'social', 'trade_show', 'referral', 'phone', 'partner', 'other'];
+const CHANNELS = ['website', 'ads', 'social', 'trade_show', 'referral', 'phone', 'partner', 'search', 'other'];
 const VARIABLES = ['{{nom}}', '{{entreprise}}', '{{responsable}}'];
 const blank = (first: boolean) => ({ key: Math.random(), delayDays: first ? 0 : 4, mode: 'template', subject: '', body: '', instructions: null });
 

@@ -8,6 +8,7 @@ import { Llm } from '../ai/llm.js';
 import { failTask, type MissionInput } from '../ai/mission.js';
 import { type LlmConfig, listModels, PROVIDERS, QWEN_REGIONS, type QwenRegion, resolveLlm, secretContext, toLlmConfig } from '../ai/providers.js';
 import { JobQueue } from '../ai/queue.js';
+import { searchKey } from '../ai/search.js';
 import { config } from '../common/config.js';
 import { audit, Auth, CurrentAuth, DocBody, DocQuery, found, httpUrl, Id, optionalText, pageQuery, paginate, patch, Require, Where, ZBody, ZQuery } from '../common/http.js';
 import { encryptSecret } from '../common/secrets.js';
@@ -76,7 +77,7 @@ export class AiController {
       let llm: LlmConfig | null = null, problem: string | null = null;
       try { llm = await resolveLlm(tx); } catch (e) { problem = (e as LlmError).code; }
       return {
-        configured: !!(config().redisUrl && llm), problem, provider: llm?.provider ?? null, model: llm?.model ?? null, webSearch: !!config().braveApiKey,
+        configured: !!(config().redisUrl && llm), problem, provider: llm?.provider ?? null, model: llm?.model ?? null, webSearch: !!await searchKey(tx, 'brave').catch(() => null),
         ...(await tx.one('SELECT business_profile, monthly_token_limit FROM ai_settings')),
         usage: await tx.one(
           `SELECT coalesce(sum(input_tokens + output_tokens), 0)::float8 AS tokens, sum(cost_usd) AS cost_usd, count(*)::int AS calls, count(error_code)::int AS errors
@@ -164,7 +165,7 @@ export class AiController {
   async research(@CurrentAuth() auth: Auth, @ZBody(researchBody) b: z.infer<typeof researchBody>) {
     const ready = config().redisUrl && await this.db.tenant(auth.tenantId, resolveLlm).catch(() => null);
     if (!ready) throw new ServiceUnavailableException({ code: 'ai_not_configured', message: 'Aucun modèle d’IA utilisable : vérifiez le fournisseur et sa clé' });
-    if (b.useWebSearch && !config().braveApiKey) throw new UnprocessableEntityException({ code: 'search_not_configured', message: 'La recherche web n’est pas configurée sur ce serveur' });
+    if (b.useWebSearch && !await this.db.tenant(auth.tenantId, (tx) => searchKey(tx, 'brave')).catch(() => null)) throw new UnprocessableEntityException({ code: 'search_not_configured', message: 'La recherche web n’est pas configurée' });
     const { objective, ...rest } = b;
     const input: MissionInput = { ...rest, sourceIds: [...new Set(b.sourceIds)] };
     if (!input.sourceIds.length && !b.useWebSearch) throw new UnprocessableEntityException({ code: 'source_required', message: 'Choisissez au moins une source' });

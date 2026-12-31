@@ -10,6 +10,7 @@ import { CompaniesPage, CompanyPage } from './pages/companies';
 import { DashboardPage, PipelinePage, TasksPage } from './pages/crm';
 import { ApprovalsPage, EmailSettingsPage, MessagePage, MessagesPage } from './pages/messages';
 import { NotificationsPage, TenderPage, TendersPage, WatchPage } from './pages/tenders';
+import { LeadSearchPage } from './pages/lead-search';
 import { LeadPage, LeadSettingsPage, LeadsPage } from './pages/leads';
 import { MissionPage, MissionsPage, SourcesPage } from './pages/research';
 import { ProspectPage, ProspectsPage } from './pages/prospects';
@@ -77,7 +78,7 @@ function Shell() {
       <main className="min-w-0 flex-1 p-4 md:p-8">
         <Routes>
           <Route path="/" element={<DashboardPage />} /><Route path="/prospects" element={<ProspectsPage />} /><Route path="/prospects/:id" element={<ProspectPage />} />
-          <Route path="/leads" element={<LeadsPage />} /><Route path="/leads/:id" element={<LeadPage />} /><Route path="/lead-settings" element={<LeadSettingsPage />} />
+          <Route path="/leads" element={<LeadsPage />} /><Route path="/leads/search/:id" element={<LeadSearchPage />} /><Route path="/leads/:id" element={<LeadPage />} /><Route path="/lead-settings" element={<LeadSettingsPage />} />
           <Route path="/pipeline" element={<PipelinePage />} /><Route path="/tasks" element={<TasksPage />} />
           <Route path="/companies" element={<CompaniesPage />} /><Route path="/companies/:id" element={<CompanyPage />} />
           <Route path="/research" element={<MissionsPage />} /><Route path="/research/:id" element={<MissionPage />} /><Route path="/sources" element={<SourcesPage />} />

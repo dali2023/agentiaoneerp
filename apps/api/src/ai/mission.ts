@@ -1,5 +1,4 @@
 import { Annotation, END, START, StateGraph } from '@langchain/langgraph';
-import { config } from '../common/config.js';
 import { domainOf, normalizeName } from '../common/normalize.js';
 import type { Db } from '../database/db.js';
 import { findDuplicates } from '../modules/companies.controller.js';
@@ -9,7 +8,7 @@ import { LlmError, MissionError, PageError } from './errors.js';
 import { type Page, PageFetcher, siteOf } from './fetcher.js';
 import { meteredLlm } from './metered.js';
 import { resolveLlm } from './providers.js';
-import { allowedResult, braveSearch, type SearchFn } from './search.js';
+import { allowedResult, braveSearch, type SearchFn, searchKey } from './search.js';
 
 export interface MissionInput { countries: string[]; sectors: string[]; keywords: string[]; sourceIds: string[]; maxResults: number; useWebSearch: boolean; enrich: boolean }
 export interface MissionDeps { db: Db; fetcher?: PageFetcher; search?: SearchFn; llmRetryMs?: number }
@@ -44,6 +43,7 @@ export async function runMission(deps: MissionDeps, tenantId: string, taskId: st
   try {
     const ctx = await db.tenant(tenantId, async (tx) => ({
       llm: (await resolveLlm(tx))!,
+      braveKey: await searchKey(tx, 'brave').catch(() => null),
       settings: await tx.one('SELECT * FROM ai_settings'),
       weights: (await tx.one('SELECT weights FROM scoring_configs')).weights,
       countries: (await tx.many('SELECT code FROM countries')).map((c) => c.code as string),
@@ -60,7 +60,7 @@ export async function runMission(deps: MissionDeps, tenantId: string, taskId: st
     const plan = async (): Promise<Partial<S>> => {
       const frontier: Target[] = ctx.sources.map((s) => ({ url: s.url, site: siteOf(s.url), depth: 0, sourceId: s.id }));
       const warnings: string[] = [];
-      const search = deps.search ?? (config().braveApiKey ? braveSearch : undefined);
+      const search = deps.search ?? (ctx.braveKey ? braveSearch(ctx.braveKey) : undefined);
       if (input.useWebSearch && search) {
         const queries = await planSearches(llm, b);
         await event('planner', 'planned', { queries });

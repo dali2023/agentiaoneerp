@@ -35,7 +35,7 @@ const settingsBody = z.strictObject({
 });
 const formBody = z.strictObject({ name: z.string().trim().min(2).max(120), channel: channel.default('website'), language: z.enum(['fr', 'ar', 'en']), title: z.string().trim().min(2).max(200), intro: optionalText(2000), consentText: z.string().trim().min(10).max(500) });
 const formPatch = formBody.partial().extend({ isActive: z.boolean().optional() });
-const ruleBody = z.strictObject({ name: z.string().trim().min(2).max(120), channels: z.array(channel).max(8).default([]), countries: z.array(z.string().length(2)).max(30).default([]), assignees: z.array(z.uuid()).min(1).max(20) });
+const ruleBody = z.strictObject({ name: z.string().trim().min(2).max(120), channels: z.array(channel).max(CHANNELS.length).default([]), countries: z.array(z.string().length(2)).max(30).default([]), assignees: z.array(z.uuid()).min(1).max(20) });
 const rulePatch = ruleBody.partial().extend({ isActive: z.boolean().optional(), position: z.number().int().min(0).max(1000).optional() });
 const statsQuery = z.object({ days: z.coerce.number().int().min(1).max(730).default(90) });
 

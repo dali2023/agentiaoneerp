@@ -94,9 +94,10 @@ async function prepare(tx: Tx, tenantId: string, leadId: string): Promise<string
   return null;
 }
 
+/** Les entreprises trouvées par recherche n'ont rien demandé : elles ne démarrent seules que si leur canal est choisi. */
 async function autoEnroll(tx: Tx, tenantId: string) {
   for (const s of await tx.many('SELECT * FROM lead_sequences WHERE is_active AND auto_on IS NOT NULL ORDER BY created_at, id')) {
-    const leads = await tx.many(`SELECT l.* FROM leads l WHERE l.email IS NOT NULL AND l.created_at >= $1 AND ($2::text[] = '{}' OR l.channel = ANY($2)) AND ($3::int IS NULL OR l.points >= $3)
+    const leads = await tx.many(`SELECT l.* FROM leads l WHERE l.email IS NOT NULL AND l.created_at >= $1 AND (l.channel = ANY($2::text[]) OR ($2 = '{}' AND l.channel <> 'search')) AND ($3::int IS NULL OR l.points >= $3)
         AND CASE WHEN $4 = 'new' THEN l.status = 'new' ELSE l.status = 'contacted' AND EXISTS (SELECT 1 FROM lead_events v WHERE v.lead_id = l.id AND v.type = 'no_answer') END
         AND NOT EXISTS (SELECT 1 FROM lead_events v WHERE v.lead_id = l.id AND v.type IN ('call','meeting','replied','not_interested'))
         AND NOT EXISTS (SELECT 1 FROM lead_enrollments e WHERE e.lead_id = l.id)

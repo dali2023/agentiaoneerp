@@ -3,11 +3,12 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, ApiError, qs, useCan, useGet, useSession, type Page } from '../api';
 import { useT, type Key } from '../i18n';
 import { readCsv } from '../csv';
+import { LeadSearches } from './lead-search';
 import { MessageForm, MessageStatus } from './messages';
 import { LeadSequence, Sequences, StartSequence } from './sequences';
-import { DataTable, ErrorNote, Field, Form, Header, Input, Load, Modal, SearchBox, Section, Select, Tabs, Textarea, useAction, useFilters, useLabels } from '../ui';
+import { DataTable, ErrorNote, ExternalLink, Field, Form, Header, Input, Load, Modal, SearchBox, Section, Select, Tabs, Textarea, useAction, useFilters, useLabels } from '../ui';
 
-const CHANNELS = ['website', 'ads', 'social', 'trade_show', 'referral', 'phone', 'partner', 'other'];
+const CHANNELS = ['website', 'ads', 'social', 'trade_show', 'referral', 'phone', 'partner', 'search', 'other'];
 const SIGNALS = ['professional_email', 'free_email', 'phone', 'company', 'message', 'referral', 'resubmitted', 'replied', 'call', 'meeting', 'no_answer', 'not_interested'];
 const STATUS = ['open', 'new', 'contacted', 'converted', 'disqualified'];
 const isOpen = (l: any) => l.status === 'new' || l.status === 'contacted';
@@ -17,7 +18,7 @@ const useCheckLabel = () => { const { t } = useT(); return (c: any) => c.label ?
 
 function Waiting({ l, hours }: { l: any; hours: number }) {
   const { t } = useT();
-  if (l.status !== 'new' || l.firstResponseAt) return <>{t(`ls_${l.status}` as Key)}</>;
+  if (l.status !== 'new' || l.firstResponseAt || l.channel === 'search') return <>{t(`ls_${l.status}` as Key)}</>;
   const h = Math.floor((Date.now() - new Date(l.createdAt).getTime()) / 3_600_000);
   return <span className={h >= hours ? 'font-medium text-red-700' : ''}>{t(h >= hours ? 'leadLate' : 'ls_new')}<span className="block text-xs font-normal">{h >= 48 ? `${Math.floor(h / 24)} ${t('daysShort')}` : `${h} ${t('hoursShort')}`}</span></span>;
 }
@@ -131,8 +132,8 @@ export function LeadsPage() {
   return (
     <>
       <Header title={t('leads')}>{can('crm:write') && <><button className="btn-2" onClick={() => setModal('import')}>{t('importLeads')}</button><button className="btn" onClick={() => setModal('new')}>{t('newLead')}</button></>}</Header>
-      <Tabs value={tab} options={[['list', t('leadList')], ['stats', t('leadStats')]]} onChange={(v) => f.set('tab', v === 'list' ? '' : v)} />
-      {tab === 'stats' ? <Stats /> : <>
+      <Tabs value={tab} options={[['list', t('leadList')], ...(can('ai:run') ? [['search', t('findLeads')] as [string, string]] : []), ['stats', t('leadStats')]]} onChange={(v) => f.set('tab', v === 'list' ? '' : v)} />
+      {tab === 'stats' ? <Stats /> : tab === 'search' && can('ai:run') ? <LeadSearches /> : <>
         <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <SearchBox filters={f} />
           <Select label={t('status')} options={[...l.options('ls', STATUS), ['all', t('all')]]} value={status} onChange={(e) => f.set('status', e.target.value === 'open' ? '' : e.target.value)} />
@@ -194,7 +195,7 @@ export function LeadPage() {
     <Load query={query}>{(l) => {
       const write = can('crm:write') && isOpen(l), checks: string[] = ((update.isPending || (update.isSuccess && query.isFetching)) && update.variables?.checks) || l.checks, todo = l.checklist.filter((c: any) => c.required && !checks.includes(c.key));
       const rows: [string, React.ReactNode][] = [[t('email'), l.email && <a className="text-brand-700 underline" dir="ltr" href={`mailto:${l.email}`}>{l.email}</a>], [t('phone'), l.phone && <a className="text-brand-700 underline" dir="ltr" href={`tel:${l.phone}`}>{l.phone}</a>], [t('company'), l.companyName], [t('jobTitle'), l.jobTitle], [t('country'), l.countryCode && lb.country(l.countryCode)],
-        [t('channel'), t(`ch_${l.channel}` as Key)], ...(l.formName ? [[t('leadForm'), l.formName] as [string, string]] : []), ...Object.entries(l.campaign).map(([k, v]): [string, string] => [t(k as Key), v as string]), [t('receivedOn'), dateTime(l.createdAt)], ...(l.consentAt ? [[t('consent'), <>{l.consentText} ({dateTime(l.consentAt)})</>] as [string, React.ReactNode]] : [])];
+        [t('channel'), t(`ch_${l.channel}` as Key)], ...(l.sourceUrl ? [[t('source'), <ExternalLink href={l.sourceUrl} />] as [string, React.ReactNode]] : []), ...(l.formName ? [[t('leadForm'), l.formName] as [string, string]] : []), ...Object.entries(l.campaign).map(([k, v]): [string, string] => [t(k as Key), v as string]), [t('receivedOn'), dateTime(l.createdAt)], ...(l.consentAt ? [[t('consent'), <>{l.consentText} ({dateTime(l.consentAt)})</>] as [string, React.ReactNode]] : [])];
       return (
         <>
           <Header title={<><bdi>{l.fullName}</bdi> <span className="text-base font-normal text-stone-600">{t(`ls_${l.status}` as Key)}</span></>}>

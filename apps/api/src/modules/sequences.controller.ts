@@ -14,7 +14,7 @@ const step = z.strictObject({
 }).refine((s) => s.mode === 'ai' || (!!s.subject && !!s.body), { path: ['body'], message: 'Objet et texte obligatoires' });
 const fields = z.strictObject({
   name: z.string().trim().min(2).max(120), language: z.enum(['fr', 'ar', 'en']), autoOn: z.enum(['new', 'no_answer']).nullable().default(null),
-  channels: z.array(z.enum(CHANNELS)).max(8).default([]), minPoints: z.number().int().min(-1000).max(1000).nullable().default(null),
+  channels: z.array(z.enum(CHANNELS)).max(CHANNELS.length).default([]), minPoints: z.number().int().min(-1000).max(1000).nullable().default(null),
   steps: z.array(step).min(1).max(8).refine((l) => l.slice(1).every((s) => s.delayDays >= 1), 'Au moins un jour entre deux emails'),
 });
 const active = z.strictObject({ isActive: z.boolean() });

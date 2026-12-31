@@ -2,7 +2,7 @@ import type { Tx } from '../database/db.js';
 import { notify } from '../common/notify.js';
 import { stopSequence } from './sequences.js';
 
-export const CHANNELS = ['website', 'ads', 'social', 'trade_show', 'referral', 'phone', 'partner', 'other'] as const;
+export const CHANNELS = ['website', 'ads', 'social', 'trade_show', 'referral', 'phone', 'partner', 'search', 'other'] as const;
 export type Channel = (typeof CHANNELS)[number];
 /** Signaux notés : renseignements fournis, puis interactions. Points négatifs admis. */
 export const SIGNALS = ['professional_email', 'free_email', 'phone', 'company', 'message', 'referral', 'resubmitted', 'replied', 'call', 'meeting', 'no_answer', 'not_interested'] as const;
@@ -52,7 +52,7 @@ export const usersWith = async (tx: Tx, permission: string) => (await tx.many(
 
 export interface NewLead {
   channel: Channel; fullName: string; companyName?: string | null; jobTitle?: string | null; email?: string | null; phone?: string | null; countryCode?: string | null; message?: string | null;
-  formId?: string; campaign?: Record<string, string>; consentText?: string; assignedTo?: string | null;
+  formId?: string; campaign?: Record<string, string>; consentText?: string; sourceUrl?: string | null; assignedTo?: string | null;
 }
 /**
  * Entrée unique de tous les canaux. Une personne déjà en cours de traitement (même email ou téléphone)
@@ -75,9 +75,9 @@ export async function receiveLead(tx: Tx, tenantId: string, b: NewLead, userId: 
   }
   const assignedTo = b.assignedTo === undefined ? await route(tx, b.channel, b.countryCode) : b.assignedTo;
   const { id } = await tx.one(
-    `INSERT INTO leads (tenant_id, channel, form_id, campaign, full_name, company_name, job_title, email, phone, country_code, message, consent_text, consent_at, assigned_to, created_by)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::text,CASE WHEN $12::text IS NOT NULL THEN now() END,$13,$14) RETURNING id`,
-    [tenantId, b.channel, b.formId, JSON.stringify(b.campaign ?? {}), b.fullName, b.companyName, b.jobTitle, b.email, b.phone, b.countryCode, b.message, b.consentText, assignedTo, userId]);
+    `INSERT INTO leads (tenant_id, channel, form_id, campaign, full_name, company_name, job_title, email, phone, country_code, message, consent_text, consent_at, assigned_to, created_by, source_url)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::text,CASE WHEN $12::text IS NOT NULL THEN now() END,$13,$14,$15) RETURNING id`,
+    [tenantId, b.channel, b.formId, JSON.stringify(b.campaign ?? {}), b.fullName, b.companyName, b.jobTitle, b.email, b.phone, b.countryCode, b.message, b.consentText, assignedTo, userId, b.sourceUrl]);
   await addEvent(tx, tenantId, id, 'received', userId);
   await rescore(tx, id);
   const people = assignedTo ? [assignedTo] : await usersWith(tx, 'leads:manage');
@@ -85,9 +85,9 @@ export async function receiveLead(tx: Tx, tenantId: string, b: NewLead, userId: 
   return { id, merged: false };
 }
 
-/** Leads restés sans réponse au-delà du délai choisi : un rappel, une fois. */
+/** Leads restés sans réponse au-delà du délai choisi : un rappel, une fois. Une entreprise trouvée par recherche n'attend rien de nous. */
 export async function remindLateLeads(tx: Tx, tenantId: string) {
-  const late = await tx.many(`SELECT id, full_name, assigned_to FROM leads WHERE status = 'new' AND first_response_at IS NULL AND created_at < now() - make_interval(hours => (SELECT response_hours FROM lead_settings))
+  const late = await tx.many(`SELECT id, full_name, assigned_to FROM leads WHERE status = 'new' AND channel <> 'search' AND first_response_at IS NULL AND created_at < now() - make_interval(hours => (SELECT response_hours FROM lead_settings))
     AND NOT EXISTS (SELECT 1 FROM notifications n WHERE n.dedupe_key = 'late:' || leads.id) LIMIT 200`);
   const managers = late.some((l) => !l.assignedTo) ? await usersWith(tx, 'leads:manage') : [];
   for (const l of late) await notify(tx, tenantId, l.assignedTo ? [l.assignedTo] : managers, 'lead_late', `late:${l.id}`, { leadId: l.id, title: l.fullName });

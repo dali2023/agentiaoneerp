@@ -10,7 +10,7 @@ import { PageError } from './errors.js';
 // Module CommonJS dont les types n'ont pas d'export par défaut exploitable en ESM.
 const robotsParser: (url: string, txt: string) => { isAllowed(url: string, ua: string): boolean | undefined; getCrawlDelay(ua: string): number | undefined } = createRequire(import.meta.url)('robots-parser');
 
-export interface Page { url: string; title: string; text: string; links: { url: string; label: string }[]; documents: { url: string; label: string }[] }
+export interface Page { url: string; title: string; text: string; links: { url: string; label: string }[]; documents: { url: string; label: string }[]; tel?: string[] }
 
 const MAX_BYTES = 2_000_000;
 const TIMEOUT_MS = 20_000;
@@ -157,6 +157,7 @@ export function htmlToPage(html: string, base: string): Page {
   const parser = new SAXParser();
   const site = siteOf(base);
   const links = new Map<string, string>(), documents = new Map<string, string>();
+  const tel: string[] = [];
   let text = '', title = '', skip = 0, inTitle = false;
   let anchor: { href: string; label: string } | null = null;
 
@@ -167,6 +168,7 @@ export function htmlToPage(html: string, base: string): Page {
     if (/^(mailto|tel):/i.test(href)) {
       let value = href.replace(/^\w+:/, '').split('?')[0]!;
       try { value = decodeURIComponent(value); } catch { /* valeur brute */ }
+      if (/^tel:/i.test(href)) tel.push(value);
       if (!label.includes(value)) text += ` (${value}) `;
       return;
     }
@@ -199,6 +201,6 @@ export function htmlToPage(html: string, base: string): Page {
   parser.end(html);
   return {
     url: base, title: title.replace(/\s+/g, ' ').trim().slice(0, 300),
-    text: text.replace(/[^\S\n]+/g, ' ').replace(/ ?\n[\s]*/g, '\n').trim(), links: [...links].map(([url, label]) => ({ url, label })), documents: [...documents].map(([url, label]) => ({ url, label })),
+    text: text.replace(/[^\S\n]+/g, ' ').replace(/ ?\n[\s]*/g, '\n').trim(), links: [...links].map(([url, label]) => ({ url, label })), documents: [...documents].map(([url, label]) => ({ url, label })), tel,
   };
 }

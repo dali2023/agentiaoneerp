@@ -36,7 +36,7 @@ const json = (s: z.ZodType) => z.toJSONSchema(s, { io: 'input', unrepresentable:
 
 export const ZBody = (s: z.ZodType) => Body(new ZodPipe(s));
 export const ZQuery = (s: z.ZodType) => Query(new ZodPipe(s));
-export const Id = () => Param('id', new ParseUUIDPipe());
+export const Id = (name = 'id') => Param(name, new ParseUUIDPipe());
 /** Documentation OpenAPI dérivée des mêmes schémas que la validation. */
 export const DocBody = (s: z.ZodType) => ApiBody({ schema: json(s) });
 export const DocQuery = (s: z.ZodObject) =>

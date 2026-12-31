@@ -44,6 +44,7 @@ async function leadFacts(tx: Tx, m: any) {
   const facts: Fact[] = [], clean = (s: string) => hideContact(s, l.fullName).slice(0, 2000);
   if (l.businessProfile) facts.push({ type: 'profile', text: l.businessProfile, url: null });
   if (m.instructions) facts.push({ type: 'instructions', text: m.instructions, url: null });
+  if (l.channel === 'search') facts.push({ type: 'activity', text: 'Entreprise trouvée par notre recherche sur son site public. Elle ne nous a pas contactés et n’a rien demandé.', url: l.sourceUrl });
   if (l.message) facts.push({ type: 'need', text: clean(l.message), url: null });
   for (const e of await tx.many("SELECT type, content, created_at FROM lead_events WHERE lead_id = $1 AND content IS NOT NULL AND type IN ('note','call','meeting','no_answer','resubmitted','email','replied') ORDER BY id DESC LIMIT 5", [m.leadId])) {
     facts.push({ type: 'activity', text: `${e.createdAt.toISOString().slice(0, 10)} (${e.type}) : ${clean(e.content).slice(0, 600)}`, url: null });

@@ -8,7 +8,7 @@ Référence fonctionnelle : [`docs/cahier-des-charges-v1.md`](docs/cahier-des-ch
 | Lot | Contenu | État |
 | --- | --- | --- |
 | 1 | Multi-tenant, authentification, rôles, audit | Livré, sauf MFA et réinitialisation du mot de passe par email |
-| 2 | Entreprises, contacts, prospects, pipeline, tâches, tableau de bord, leads entrants | Livré, sauf pièces jointes, export et import autre que les leads |
+| 2 | Entreprises, contacts, prospects, pipeline, tâches, tableau de bord, leads entrants et recherchés | Livré, sauf pièces jointes, export et import autre que les leads |
 | 3 | Recherche, sources, déduplication | Livré, sauf fusion de doublons et lecture des PDF |
 | 4 | Scoring et qualification | Livré, saisie humaine ou proposition de l'agent |
 | 5 | Orchestrateur et agents | Livré pour la recherche, l'enrichissement et le scoring ; assistant conversationnel à faire |
@@ -61,6 +61,12 @@ Portail surveillé ou saisie manuelle → fiche → documents → analyse → ex
 Un lead est un contact entrant, pas encore vérifié. Une fois qualifié, il est converti en entreprise, contact et prospect, avec une opportunité si besoin.
 
 - **Entrées** : formulaire public partagé par lien (accord du visiteur conservé, campagne `utm_*` retenue), import CSV, saisie manuelle. Une personne déjà en cours de traitement (même email ou téléphone) n'est pas dupliquée.
+- **Recherche par mots-clés** (« Leads », « Trouver des leads ») : de 1 à 5 recherches, une ville, un pays, 60 entreprises au plus, dans Google Maps ou sur le web. Sans IA.
+  - Chaque organisation saisit sa clé Google (« Places API (New) » activée, facturation active) ou Brave Search. Elle est chiffrée avec `SECRETS_KEY`, et les requêtes facturables sont comptées.
+  - Nom, emails et téléphones sont relevés sur le site de l'entreprise, page d'accueil et page de contact, `robots.txt` respecté. Rien n'est déduit. Une personne choisit ensuite ce qui devient un lead.
+  - Google Maps passe par l'API officielle : lire ses pages directement est interdit. Ses conditions interdisent aussi de conserver ses fiches : seul l'identifiant du lieu est gardé.
+    Une entreprise sans site lisible s'affiche donc à la demande, sans être enregistrée.
+  - Ces entreprises n'ont rien demandé : pas de rappel de retard, et une séquence automatique ne les prend que si le canal « Recherche » est coché. Vérifier vos obligations sur la prospection et les données personnelles.
 - **Affectation** : la première règle remplie (canal, pays) s'applique, à tour de rôle entre ses responsables. Sans règle, les responsables des leads sont prévenus.
 - **Points** : positifs ou négatifs, réglables, avec le détail affiché sur chaque fiche. Ils ordonnent la liste et ne remplacent pas le score du prospect.
 - **Qualification** : liste de contrôle réglable ; les étapes obligatoires bloquent la conversion.
