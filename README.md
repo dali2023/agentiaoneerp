@@ -93,7 +93,29 @@ Brouillon (IA ou manuel) → soumission → approbation → envoi SMTP → activ
   Les pièces jointes ne sont pas téléchargées : leur nom est affiché.
 - Authentification par mot de passe uniquement, à l'envoi comme à la réception. OAuth, que Microsoft 365 exige, n'est pas pris en charge.
 
-## Démarrer avec Docker
+## Démarrer sur votre poste
+
+Il faut seulement Docker (Docker Desktop sous Windows et macOS). Rien n'est à remplir : les secrets sont tirés au premier démarrage.
+
+```bash
+docker compose -f docker-compose.local.yml up --build -d
+docker compose -f docker-compose.local.yml logs acces      # adresse et mot de passe
+```
+
+Application : http://localhost:8080, avec des données fictives. Elle n'est joignable que depuis ce poste. Autre port : définir la variable `ONEAI_PORT`.
+
+| Besoin | Commande, après `docker compose -f docker-compose.local.yml` |
+| --- | --- |
+| Arrêter, en gardant les données | `down` |
+| Mettre à jour après un `git pull` | `up --build -d` |
+| Suivre le travail de fond | `logs -f worker` |
+| Sauvegarder la base dans un fichier | `exec -T postgres pg_dump -U oneai_owner oneai > sauvegarde.sql` |
+| **Tout effacer**, données et clés comprises | `down -v` |
+
+Les clés d'IA et les mots de passe de messagerie sont chiffrés avec un secret gardé dans le volume `oneai-local_secrets` : sans lui, une sauvegarde
+de la base se relit, mais ces clés sont à ressaisir. Changer le mot de passe du compte dans l'application ne change pas celui qu'affiche `acces`.
+
+## Déployer sur un serveur
 
 ```bash
 cp .env.example .env      # remplacer toutes les valeurs « change-me »

@@ -1,0 +1,78 @@
+# Essai et usage sur un seul poste, sans rien configurer :
+#   docker compose -f docker-compose.local.yml up --build -d
+#   docker compose -f docker-compose.local.yml logs acces     (adresse et mot de passe)
+# Les secrets sont tirés au premier démarrage et gardés dans le volume « secrets ».
+# Accessible depuis ce poste uniquement. Pour un serveur : docker-compose.yml.
+name: oneai-local
+
+x-app: &app
+  image: oneai-api
+  volumes: ["secrets:/secrets:ro"]
+  restart: unless-stopped
+x-env: &env
+  REDIS_URL: redis://redis:6379
+  COOKIE_SECURE: "false" # http://localhost
+  TRUST_PROXY: 1
+
+services:
+  secrets:
+    image: postgres:16-alpine
+    user: root
+    network_mode: none
+    volumes: ["secrets:/secrets", "./deploy/local:/deploy:ro"]
+    entrypoint: ["/bin/sh", "/deploy/secrets.sh"]
+
+  postgres:
+    image: postgres:16-alpine
+    environment: { POSTGRES_USER: oneai_owner, POSTGRES_PASSWORD_FILE: /secrets/postgres, POSTGRES_DB: oneai }
+    volumes: ["pgdata:/var/lib/postgresql/data", "secrets:/secrets:ro"]
+    depends_on: { secrets: { condition: service_completed_successfully } }
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U oneai_owner -d oneai"], interval: 3s, retries: 40 }
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: redis-server --appendonly yes --maxmemory-policy noeviction
+    volumes: ["redisdata:/data"]
+    healthcheck: { test: ["CMD", "redis-cli", "ping"], interval: 3s, retries: 40 }
+    restart: unless-stopped
+
+  migrate:
+    <<: *app
+    build: { context: ., dockerfile: apps/api/Dockerfile }
+    command: sh -c ". /secrets/owner && . /secrets/env && node dist/database/migrate.js && node dist/database/seed.js"
+    user: root # lit le compte propriétaire de la base
+    restart: "no"
+    depends_on: { postgres: { condition: service_healthy } }
+
+  api:
+    <<: *app
+    command: sh -c ". /secrets/env && exec node dist/main.js"
+    environment: *env
+    depends_on: { migrate: { condition: service_completed_successfully }, redis: { condition: service_healthy } }
+    healthcheck: { test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/v1/health"], interval: 5s, retries: 24 }
+
+  worker:
+    <<: *app
+    command: sh -c ". /secrets/env && exec node dist/worker.js"
+    environment: *env
+    depends_on: { migrate: { condition: service_completed_successfully }, redis: { condition: service_healthy } }
+    stop_grace_period: 30s
+
+  web:
+    build: { context: ., dockerfile: apps/web/Dockerfile }
+    image: oneai-web
+    ports: ["127.0.0.1:${ONEAI_PORT:-8080}:80"]
+    depends_on: { api: { condition: service_healthy } }
+    healthcheck: { test: ["CMD", "wget", "-qO-", "http://127.0.0.1/"], interval: 5s, retries: 12 }
+    restart: unless-stopped
+
+  acces:
+    image: postgres:16-alpine
+    network_mode: none
+    volumes: ["secrets:/secrets:ro", "./deploy/local:/deploy:ro"]
+    environment: { PORT: "${ONEAI_PORT:-8080}" }
+    entrypoint: ["/bin/sh", "/deploy/acces.sh"]
+    depends_on: { web: { condition: service_healthy } }
+
+volumes: { pgdata: {}, redisdata: {}, secrets: {} }
