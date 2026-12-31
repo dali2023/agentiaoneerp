@@ -10,6 +10,7 @@ import { notify } from '../common/notify.js';
 import { inboxDue } from '../messages/inbox.js';
 import { runSequences } from '../leads/sequences.js';
 import { remindLateLeads, usersWith } from '../leads/leads.js';
+import { runDueReports } from '../reports/schedule.js';
 import { explainScore } from '../modules/scoring.js';
 import { assessFit, chunkPages, extractRequirements, MAX_CHUNKS, MAX_REQUIREMENTS, pickNotices, readNotice, type Requirement, requirementKey, type SourcePage, TENDER_CRITERIA, TENDER_WEIGHTS } from './agents.js';
 import { DocumentError, extractDocument, MAX_DOC_BYTES, sniff } from './extract.js';
@@ -253,6 +254,7 @@ export async function tick(db: Db, watch: (job: WatchJob) => Promise<void>, draf
         return tx.many("UPDATE monitoring_rules SET status = 'queued', status_at = now(), next_run_at = now() + make_interval(hours => frequency_hours) WHERE is_active AND status = 'idle' AND next_run_at <= now() RETURNING id");
       });
       if (await db.tenant(tenantId, inboxDue)) try { await read(tenantId); } catch (e) { report('inbox_enqueue', tenantId, e); }
+      await runDueReports(db, tenantId);
       await runSequences(db, tenantId, draft);
       for (const r of due) try { await watch({ tenantId, ruleId: r.id }); } catch (e) { report('watch_enqueue', r.id, e); await releaseRule(db, tenantId, r.id, 'queue_unavailable'); }
     } catch (e) { report('tick', tenantId, e); }

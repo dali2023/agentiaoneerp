@@ -14,7 +14,8 @@ Référence fonctionnelle : [`docs/cahier-des-charges-v1.md`](docs/cahier-des-ch
 | 5 | Orchestrateur et agents | Livré pour la recherche, l'enrichissement et le scoring ; assistant conversationnel à faire |
 | 6 | Veille et appels d'offres | Appels d'offres livrés ; veille générale (marché, réglementation, concurrents) à faire |
 | 7 | Validation humaine et communication | Livré pour les emails ; relances de leads par séquences comprises ; lecture des réponses par IMAP comprise ; modèles pour les prospects à faire |
-| 8 et 9 | ONE ERP, rapports avancés | À faire |
+| 8 | ONE ERP | À faire |
+| 9 | Rapports avancés | Livré ; envoi des rapports par email à faire |
 
 Les marchés (`/markets`) sont disponibles par API, sans écran.
 
@@ -98,6 +99,18 @@ Brouillon (IA ou manuel) → soumission → approbation → envoi SMTP → activ
   Une réponse arrête la relance, s'ajoute à la fiche et prévient le responsable. « STOP » vaut désinscription, un refus définitif de l'adresse arrête la relance, une réponse d'absence n'arrête rien.
   Les pièces jointes ne sont pas téléchargées : leur nom est affiché.
 - Authentification par mot de passe uniquement, à l'envoi comme à la réception. OAuth, que Microsoft 365 exige, n'est pas pris en charge.
+
+## Rapports
+
+La page « Rapports » compare une période choisie à la précédente, avec des filtres par responsable, pays et secteur. Sans la permission `crm:read_all`, chacun ne voit que ses dossiers.
+
+- **Contenu** : indicateurs, évolution, résultats par commercial, pays et secteur, motifs de perte, prévisions, objectifs du § 19, activité et coût de l'IA. La méthode de calcul est affichée en bas de page.
+- **Chiffres** : ils viennent des enregistrements réels. « Non disponible » veut dire que la donnée n'existe pas, pas qu'elle vaut zéro. Les devises ne sont jamais additionnées.
+- **Prévisions** : montant multiplié par la probabilité, par mois prévu et par devise, avec les hypothèses et un niveau de confiance. Les affaires sans date ou en retard sont à part.
+- **Exports** : Excel (tout le rapport), CSV (un tableau), PDF par l'impression du navigateur. Chaque export est inscrit au journal d'audit.
+- **Rapports programmés** : quotidiens ou hebdomadaires, à l'heure locale choisie, reçus dans les notifications avec les droits du moment. Le processus `worker` doit tourner. Après un arrêt, un seul rapport est produit.
+
+Les prospects qualifiés avant la migration 012 reprennent leur date depuis le journal d'audit ; sans trace, ils sont signalés à part.
 
 ## Démarrer sur votre poste
 

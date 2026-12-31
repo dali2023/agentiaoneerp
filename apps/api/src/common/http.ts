@@ -102,6 +102,7 @@ const PG_ERRORS: Record<string, [number, string]> = {
   '23505': [409, 'Un enregistrement identique existe déjà'],
   '23503': [422, 'Référence inexistante ou encore utilisée'],
   '23514': [422, 'Valeur refusée par une règle métier'],
+  '22023': [422, 'Valeur refusée'], // fuseau horaire inconnu de la base
 };
 
 @Catch()

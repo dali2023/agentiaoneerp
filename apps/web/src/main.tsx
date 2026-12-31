@@ -14,6 +14,7 @@ import { LeadSearchPage } from './pages/lead-search';
 import { LeadPage, LeadSettingsPage, LeadsPage } from './pages/leads';
 import { MissionPage, MissionsPage, SourcesPage } from './pages/research';
 import { ProspectPage, ProspectsPage } from './pages/prospects';
+import { ReportRunPage, ReportsPage } from './pages/reports';
 import { Form, Input, useAction } from './ui';
 
 const client = new QueryClient({ defaultOptions: { queries: { staleTime: 15_000, retry: (n, e) => n < 1 && !(e instanceof ApiError && e.status >= 400 && e.status < 500) } } });
@@ -48,7 +49,7 @@ function Login() {
 }
 
 const NAV: [string, Key, string][] = [
-  ['/', 'dashboard', 'reports:read'], ['/leads', 'leads', 'crm:read'], ['/prospects', 'prospects', 'crm:read'], ['/pipeline', 'pipeline', 'crm:read'], ['/tasks', 'tasks', 'crm:read'],
+  ['/', 'dashboard', 'reports:read'], ['/reports', 'reports', 'reports:read'], ['/leads', 'leads', 'crm:read'], ['/prospects', 'prospects', 'crm:read'], ['/pipeline', 'pipeline', 'crm:read'], ['/tasks', 'tasks', 'crm:read'],
   ['/tenders', 'tenders', 'tenders:read'], ['/watch', 'watches', 'ai:manage'], ['/messages', 'messages', 'crm:read'], ['/approvals', 'approvals', 'messages:approve'], ['/research', 'research', 'ai:run'], ['/companies', 'companies', 'companies:read'],
   ['/lead-settings', 'leadSettings', 'leads:manage'], ['/sources', 'sources', 'ai:manage'], ['/email', 'emailSettings', 'messages:manage'], ['/scoring', 'settings', 'scoring:manage'], ['/users', 'users', 'users:manage'], ['/audit', 'audit', 'audit:read'],
 ];
@@ -64,7 +65,7 @@ function Shell() {
   const signOut = useAction(() => logout());
   return (
     <div className="min-h-screen md:flex">
-      <aside className="border-stone-200 bg-white md:sticky md:top-0 md:flex md:h-screen md:w-60 md:shrink-0 md:flex-col md:border-e">
+      <aside className="no-print border-stone-200 bg-white md:sticky md:top-0 md:flex md:h-screen md:w-60 md:shrink-0 md:flex-col md:border-e">
         <div className="flex items-center justify-between border-b border-stone-200 p-4">
           <div className="min-w-0"><p className="font-semibold text-brand-900">ONE AI</p><p className="truncate text-xs text-stone-500">{me.tenantName}</p></div>
           <button className="btn-2 md:hidden" aria-expanded={open} onClick={() => setOpen(!open)}>{t('menu')}</button>
@@ -84,6 +85,7 @@ function Shell() {
           <Route path="/research" element={<MissionsPage />} /><Route path="/research/:id" element={<MissionPage />} /><Route path="/sources" element={<SourcesPage />} />
           <Route path="/messages" element={<MessagesPage />} /><Route path="/messages/:id" element={<MessagePage />} /><Route path="/approvals" element={<ApprovalsPage />} /><Route path="/email" element={<EmailSettingsPage />} />
           <Route path="/tenders" element={<TendersPage />} /><Route path="/tenders/:id" element={<TenderPage />} /><Route path="/watch" element={<WatchPage />} /><Route path="/notifications" element={<NotificationsPage />} />
+          <Route path="/reports" element={<ReportsPage />} /><Route path="/reports/runs/:id" element={<ReportRunPage />} />
           <Route path="/scoring" element={<ScoringPage />} /><Route path="/users" element={<UsersPage />} /><Route path="/audit" element={<AuditPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

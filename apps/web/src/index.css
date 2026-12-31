@@ -21,3 +21,16 @@
   th { @apply px-4 py-2.5 text-start text-xs font-medium text-stone-500; }
   td { @apply px-4 py-3 text-sm; }
 }
+@page { size: A4 landscape; margin: 10mm; }
+@media print {
+  .no-print { display: none !important; }
+  body { background: #fff; }
+  main { padding: 0 !important; }
+  section { break-inside: avoid; }
+  main dl { grid-template-columns: repeat(5, minmax(0, 1fr)) !important; }
+  main dl > div { padding: 6px 10px; break-inside: avoid; }
+  .overflow-x-auto { overflow: visible; }
+  /* Les tableaux larges doivent tenir sur la feuille, sans défilement. */
+  td, th { padding: 3px 5px !important; font-size: 8px !important; min-width: 0 !important; }
+  * { print-color-adjust: exact; }
+}

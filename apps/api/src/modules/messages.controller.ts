@@ -12,6 +12,7 @@ import { audit, Auth, CurrentAuth, DocBody, DocQuery, found, Id, optionalText, p
 import { encryptSecret } from '../common/secrets.js';
 import { Db, type Tx } from '../database/db.js';
 import { BlockedError, buildSnapshot, readUnsubscribeToken, recipientOf, submitMessage, supersede, unsupported } from '../messages/compose.js';
+import { FOLLOW_UPS, toFollowUp } from '../messages/follow-ups.js';
 import { recordSent, smtpConfig, smtpContext } from '../messages/jobs.js';
 import { stopSequence } from '../leads/sequences.js';
 import { IMAP_PORTS, imapContext, InboxError, readInbox } from '../messages/inbox.js';
@@ -444,19 +445,13 @@ export class EmailSettingsController {
 export class FollowUpsController {
   constructor(private readonly db: Db) {}
 
-  /** Prospects à relancer : date de prochaine action dépassée ou, sans date, aucune activité depuis le délai choisi. */
   @Get() @Require('crm:read') @DocQuery(pageQuery)
   list(@CurrentAuth() auth: Auth, @ZQuery(pageQuery) q: z.infer<typeof pageQuery>) {
-    const where = scope(new Where(), auth, 'p.assigned_to');
-    where.add("p.status <> 'disqualified'").add('CASE WHEN p.next_action_at IS NULL THEN coalesce(l.last_at, p.created_at) < now() - make_interval(days => s.follow_up_days) ELSE p.next_action_at < now() END');
-    where.add("NOT EXISTS (SELECT 1 FROM messages m WHERE m.prospect_id = p.id AND m.status IN ('drafting','draft','pending','approved','sending','uncertain'))");
-    where.add('(o.total = 0 OR o.live > 0)'); // affaires toutes gagnées ou perdues : plus rien à relancer
+    const where = toFollowUp(scope(new Where(), auth, 'p.assigned_to'));
     return this.db.tenant(auth.tenantId, (tx) => paginate(tx, {
       select: `p.id, c.name AS company_name, p.score, p.grade, p.next_action_at, l.last_at AS last_activity_at, CASE WHEN o.proposal THEN 'proposal' WHEN p.next_action_at IS NOT NULL THEN 'due' WHEN l.last_at IS NULL THEN 'never' ELSE 'inactive' END AS reason,
         EXISTS (SELECT 1 FROM contacts k WHERE k.company_id = p.company_id AND k.email IS NOT NULL AND NOT EXISTS (SELECT 1 FROM email_optouts x WHERE x.email = lower(k.email))) AS reachable`,
-      from: `prospects p JOIN companies c ON c.id = p.company_id CROSS JOIN email_settings s
-        CROSS JOIN LATERAL (SELECT max(occurred_at) AS last_at FROM activities a WHERE a.prospect_id = p.id) l
-        CROSS JOIN LATERAL (SELECT count(*) AS total, count(*) FILTER (WHERE g.kind NOT IN ('won','lost')) AS live, coalesce(bool_or(g.key = 'proposal'), false) AS proposal FROM opportunities x JOIN pipeline_stages g ON g.id = x.stage_id WHERE x.prospect_id = p.id) o`,
+      from: FOLLOW_UPS,
       where, orderBy: 'p.score DESC NULLS LAST, p.id', ...q,
     }));
   }

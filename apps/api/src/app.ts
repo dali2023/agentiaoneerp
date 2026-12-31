@@ -22,6 +22,7 @@ import { LeadFormsController, LeadRulesController, LeadsController, PublicFormCo
 import { LeadSearchController } from './modules/lead-search.controller.js';
 import { LeadSequencesController } from './modules/sequences.controller.js';
 import { MonitoringController, NotificationsController, TendersController } from './modules/tenders.controller.js';
+import { AdvancedReportsController } from './modules/reports.controller.js';
 import { ActivitiesController, OpportunitiesController, ProspectsController, ReportsController, TasksController } from './modules/crm.controller.js';
 
 @Controller('health')
@@ -34,7 +35,7 @@ class HealthController {
 @Module({
   imports: [ThrottlerModule.forRoot([{ ttl: 60_000, limit: 600 }])],
   controllers: [HealthController, AuthController, PlatformController, UsersController, ReferenceController, CompaniesController, ContactsController,
-    ProspectsController, ActivitiesController, OpportunitiesController, TasksController, ReportsController, DataSourcesController, AiController,
+    ProspectsController, ActivitiesController, OpportunitiesController, TasksController, ReportsController, AdvancedReportsController, DataSourcesController, AiController,
     MessagesController, ApprovalsController, EmailSettingsController, FollowUpsController, UnsubscribeController, TendersController, MonitoringController, NotificationsController,
     LeadSearchController, LeadSequencesController, LeadsController, LeadFormsController, LeadRulesController, PublicFormController],
   providers: [Db, JobQueue, { provide: APP_GUARD, useClass: ThrottlerGuard }, { provide: APP_GUARD, useClass: AccessGuard }, { provide: APP_FILTER, useClass: ErrorFilter }],
